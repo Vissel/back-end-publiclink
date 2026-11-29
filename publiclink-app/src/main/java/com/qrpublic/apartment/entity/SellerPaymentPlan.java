@@ -15,14 +15,16 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.LocalDate;
 
 /**
  * Payment plan defined by the seller for one buyer of a yoga environment:
  * buyer name and a quota mapped to a VND amount, linked to the sale
  * environment the seller created. {@code quotaType} says what the quota counts:
- * DAYS consumes one unit per calendar date (any number of slots in it),
- * BOOKINGS one unit per booking. {@code usedDays} and {@code usedBookings}
- * always carry both counts so neither number is ever presented as the other.
+ * DAYS is an inclusive calendar validity window beginning at creation, while
+ * BOOKINGS consumes one unit per booking. {@code usedDays} is elapsed days for
+ * DAYS and an informational distinct-date count for BOOKINGS;
+ * {@code usedBookings} always counts reservations.
  */
 @Entity
 @Table(name = "seller_payment_plan")
@@ -69,6 +71,13 @@ public class SellerPaymentPlan {
 
     @Column(name = "quota_type", nullable = false, length = 10)
     private String quotaType = QUOTA_DAYS;
+
+    /** Inclusive calendar window for DAYS packages; null for BOOKINGS. */
+    @Column(name = "valid_from")
+    private LocalDate validFrom;
+
+    @Column(name = "valid_until")
+    private LocalDate validUntil;
 
     @Column(name = "amount_vnd", nullable = false, precision = 15, scale = 2)
     private BigDecimal amountVnd;

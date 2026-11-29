@@ -51,6 +51,9 @@ public class YogaService {
     @Autowired
     private com.qrpublic.apartment.core.service.CoreUserService coreUserService;
 
+    @Autowired
+    private com.qrpublic.apartment.core.service.CoreSellerPaymentPlanService coreSellerPaymentPlanService;
+
     public Result<YogaOccurrencesResponse> calendar(YogaCalendarRequest request, String callerUsername) {
         return publicLinkServiceTemplate
                 .execute(new ProcessCallback<YogaCalendarRequest, YogaOccurrencesResponse>() {
@@ -72,6 +75,7 @@ public class YogaService {
                         boolean sellerView = isSeller(request.getToken(), callerUsername);
                         YogaOccurrencesResponse response = YogaOccurrencesResponse.of(items, sellerView);
                         attachEnvMeta(response, request.getToken());
+                        attachBuyerPlan(response, request.getToken(), callerUsername, sellerView);
                         response.setBuyerFullName(resolveBuyerFullName(callerUsername));
                         return response;
                     }
@@ -99,6 +103,7 @@ public class YogaService {
                         boolean sellerView = isSeller(request.getToken(), callerUsername);
                         YogaOccurrencesResponse response = YogaOccurrencesResponse.of(items, sellerView);
                         attachEnvMeta(response, request.getToken());
+                        attachBuyerPlan(response, request.getToken(), callerUsername, sellerView);
                         response.setBuyerFullName(resolveBuyerFullName(callerUsername));
                         return response;
                     }
@@ -250,6 +255,21 @@ public class YogaService {
         var user = coreUserService.findByUsername(callerUsername);
         String name = user != null ? user.getName() : null;
         return name == null || name.isBlank() ? callerUsername : name.trim();
+    }
+
+    private void attachBuyerPlan(YogaOccurrencesResponse response, String token,
+            String callerUsername, boolean sellerView) {
+        if (sellerView || callerUsername == null || callerUsername.isBlank()) {
+            return;
+        }
+        try {
+            String envId = yogaEnvAccess.resolveForRead(token).getEnvId();
+            response.setBuyerPlan(coreSellerPaymentPlanService.findByEnvAndBuyer(envId, callerUsername));
+        } catch (Exception e) {
+            // The banner is informational; booking still performs the
+            // authoritative plan lookup and validation in the domain.
+            log.debug("No buyer plan summary for [{}] on [{}]: {}", callerUsername, token, e.getMessage());
+        }
     }
 
     private void attachEnvMeta(YogaOccurrencesResponse response, String token) {

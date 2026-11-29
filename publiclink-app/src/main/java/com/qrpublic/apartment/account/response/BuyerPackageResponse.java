@@ -25,6 +25,10 @@ public class BuyerPackageResponse {
     private int usedDays;
     private int usedBookings;
     private int remainingDays;
+    /** inclusive ISO validity window for DAYS packages; null for BOOKINGS */
+    private String validFrom;
+    private String validUntil;
+    private boolean expired;
     private BigDecimal amountVnd;
     private String state;
 }

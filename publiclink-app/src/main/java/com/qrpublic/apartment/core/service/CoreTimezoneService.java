@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.TimeZone;
+import java.time.LocalDate;
 
 @Service
 public class CoreTimezoneService {
@@ -38,6 +39,13 @@ public class CoreTimezoneService {
         TimeZone dbTimeZone = getDatabaseTimeZone();
         Calendar calendar = Calendar.getInstance(dbTimeZone);
         return calendar.getTime();
+    }
+
+    /** Today's calendar date in the same zone used by booking-date rules. */
+    public LocalDate getToday() {
+        return getNow().toInstant()
+                .atZone(getDatabaseTimeZone().toZoneId())
+                .toLocalDate();
     }
 
     /**

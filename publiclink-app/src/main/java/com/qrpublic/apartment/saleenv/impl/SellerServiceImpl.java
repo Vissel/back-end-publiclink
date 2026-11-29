@@ -5,6 +5,7 @@ import com.qrpublic.apartment.constant.LinkConstant;
 import com.qrpublic.apartment.core.model.LinkModel;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.domain.paymentplan.PaymentPlanService;
+import com.qrpublic.apartment.domain.product.ProductTitleDomain;
 import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.entity.SaleEnvironment;
 import com.qrpublic.apartment.exception.ApplicationException;
@@ -22,8 +23,10 @@ import com.qrpublic.apartment.saleenv.request.ExportReportRequest;
 import com.qrpublic.apartment.saleenv.request.ListSellerRequestsRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentTransferRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentWindowRequest;
+import com.qrpublic.apartment.saleenv.request.UpdateProductTitleRequest;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
 import com.qrpublic.apartment.saleenv.response.ListSellerRequestResponse;
+import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
@@ -84,6 +87,9 @@ public class SellerServiceImpl implements SellerService {
 
     @Autowired
     private EnvironmentTransferDomain environmentTransferDomain;
+
+    @Autowired
+    private ProductTitleDomain productTitleDomain;
 
     @Override
     public Result<ListSellerRequestResponse> listRequestEnvironment(
@@ -262,6 +268,11 @@ public class SellerServiceImpl implements SellerService {
         }
         return environmentTransferDomain.updateForSeller(request.getRequestUuid(), request.getTransferCode(),
                 sellerUsername);
+    }
+
+    @Override
+    public ProductTitleResponse updateProductTitle(UpdateProductTitleRequest request, String sellerUsername) {
+        return productTitleDomain.updateForSeller(request.getProductId(), request.getTitle(), sellerUsername);
     }
 
     /**

@@ -232,6 +232,9 @@ public class SelfAccountService {
                 .usedDays(plan.getUsedDays())
                 .usedBookings(plan.getUsedBookings())
                 .remainingDays(plan.getRemainingDays())
+                .validFrom(plan.getValidFrom())
+                .validUntil(plan.getValidUntil())
+                .expired(plan.isExpired())
                 .amountVnd(plan.getAmountVnd())
                 .state(plan.getState())
                 .build();

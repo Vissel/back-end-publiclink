@@ -1,0 +1,31 @@
+package com.qrpublic.apartment.news.exception;
+
+/**
+ * Base exception of the news module; {@code errorCode} doubles as the HTTP
+ * status the service template puts on the response (comment-app's
+ * arrangement).
+ */
+public class ApplicationException extends RuntimeException {
+    private final int errorCode;
+    private final String errorMessage;
+
+    public ApplicationException(String message, int errorCode) {
+        super(message);
+        this.errorCode = errorCode;
+        this.errorMessage = message;
+    }
+
+    public ApplicationException(String message, Throwable cause, int errorCode) {
+        super(message, cause);
+        this.errorCode = errorCode;
+        this.errorMessage = message;
+    }
+
+    public int getErrorCode() {
+        return errorCode;
+    }
+
+    public String getErrorMessage() {
+        return errorMessage;
+    }
+}

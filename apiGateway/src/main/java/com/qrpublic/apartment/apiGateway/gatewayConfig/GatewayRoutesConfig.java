@@ -25,6 +25,9 @@ public class GatewayRoutesConfig {
         @Value("${comment.service.url:http://localhost:9091}")
         private String commentServiceUrl;
 
+        @Value("${news.service.url:http://localhost:9092}")
+        private String newsServiceUrl;
+
         /**
          * The gateway's own context path. Production puts nginx in front, which
          * strips /apiGateway before proxying, so the base path stays "/" and the
@@ -58,6 +61,11 @@ public class GatewayRoutesConfig {
                                 // path arrives unchanged once the gateway prefix is
                                 // removed, exactly like chat.
                                 .route("CommentApplication", r -> routed(r, "/comment/**", commentServiceUrl))
+                                // News service. news-app declares
+                                // spring.webflux.base-path=/news itself, so the
+                                // path arrives unchanged once the gateway prefix is
+                                // removed, exactly like comment.
+                                .route("NewsApplication", r -> routed(r, "/news/**", newsServiceUrl))
                                 .build();
         }
 

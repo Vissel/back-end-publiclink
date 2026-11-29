@@ -81,6 +81,11 @@ public class SecurityConfig {
                                 // sale link. Writes live under /comment/api/v1/comments/**
                                 // and intentionally stay on the authenticated catch-all.
                                 "/comment/api/v1/public/**",
+                                // News service, public read half (news-app owns this
+                                // namespace): anonymous visitors browse the feed and
+                                // read posts. Writes live under /news/api/v1/posts/**
+                                // and intentionally stay on the authenticated catch-all.
+                                "/news/api/v1/public/**",
                                 "/publiclink/api/v1/publish/**")// temporary allow user creation without auth for
                                                                 // testing
                         .permitAll()
@@ -101,6 +106,11 @@ public class SecurityConfig {
                         // so the path has to be role-restricted here (publiclink-app
                         // runs with method security disabled)
                         .pathMatchers("/publiclink/admin/v1/**")
+                        .hasAnyAuthority("Admin", "Badminton_Admin")
+                        // Guideline creation is the news module's only admin surface;
+                        // same reasoning as above, the plain-user post routes stay on
+                        // the authenticated catch-all.
+                        .pathMatchers("/news/api/v1/admin/**")
                         .hasAnyAuthority("Admin", "Badminton_Admin")
                         // Own profile picture for the header account menu. Must be
                         // matched BEFORE the generic /api/v1/user/** permit-all rule

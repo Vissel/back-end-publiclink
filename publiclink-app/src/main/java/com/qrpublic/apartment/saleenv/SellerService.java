@@ -5,8 +5,10 @@ import com.qrpublic.apartment.requestmodel.SaleEnvDTO;
 import com.qrpublic.apartment.saleenv.request.ListSellerRequestsRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentTransferRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentWindowRequest;
+import com.qrpublic.apartment.saleenv.request.UpdateProductTitleRequest;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
 import com.qrpublic.apartment.saleenv.response.ListSellerRequestResponse;
+import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
 import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.saleenv.request.ExportReportRequest;
 import com.qrpublic.apartment.user.request.GetSellerRequest;
@@ -35,4 +37,7 @@ public interface SellerService {
      * null after a detach. Ownership of the environment is checked.
      */
     EnvTransferInfoDTO updateEnvironmentTransferInfo(UpdateEnvironmentTransferRequest request, String sellerUsername);
+
+    /** Rename the product shown in the seller's environment list. */
+    ProductTitleResponse updateProductTitle(UpdateProductTitleRequest request, String sellerUsername);
 }

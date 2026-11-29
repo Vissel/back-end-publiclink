@@ -12,6 +12,7 @@ import com.qrpublic.apartment.adapter.user.request.UserRemoveRequest;
 import com.qrpublic.apartment.adapter.user.request.UserUserAuthRequest;
 import com.qrpublic.apartment.adapter.user.response.UserRegisterResponse;
 import com.qrpublic.apartment.adapter.user.response.UserChangePasswordResponse;
+import com.qrpublic.apartment.adapter.user.response.UserPasswordStatusResponse;
 import com.qrpublic.apartment.adapter.user.response.UserRemoveResponse;
 import com.qrpublic.apartment.adapter.user.response.UserUserAuthResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,6 +36,19 @@ public class OperatedUserClient {
                 .bodyValue(request)
                 .retrieve()
                 .bodyToMono(FindUserResponse.class);
+    }
+
+    /**
+     * Read whether the account holder has chosen a password. Business failures
+     * stay inside the Result body (HTTP 200), including "account not found".
+     */
+    public Mono<Result<UserPasswordStatusResponse>> passwordStatus(FindUserRequest request) {
+        return webClient.post()
+                .uri("/passwordStatus")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<UserPasswordStatusResponse>>() {
+                });
     }
 
     public Mono<FindUserAuthenResponse> findUserAuthenByUsername(FindUserRequest request) {

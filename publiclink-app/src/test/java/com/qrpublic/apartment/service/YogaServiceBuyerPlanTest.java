@@ -1,0 +1,110 @@
+package com.qrpublic.apartment.service;
+
+import com.qrpublic.apartment.core.model.SellerPlanModel;
+import com.qrpublic.apartment.core.model.YogaEnvModel;
+import com.qrpublic.apartment.core.service.CoreSellerPaymentPlanService;
+import com.qrpublic.apartment.core.service.CoreUserService;
+import com.qrpublic.apartment.domain.buyerplan.PasswordSetupDomain;
+import com.qrpublic.apartment.domain.yoga.YogaBookingDomain;
+import com.qrpublic.apartment.domain.yoga.YogaEnvAccess;
+import com.qrpublic.apartment.template.model.Result;
+import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
+import com.qrpublic.apartment.yoga.request.YogaCalendarRequest;
+import com.qrpublic.apartment.yoga.response.YogaOccurrencesResponse;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * The buyer countdown banner is only useful when the calendar response carries
+ * the buyer's current plan summary. The summary must come from the same
+ * creation-date validity window used by booking eligibility.
+ */
+@ExtendWith(MockitoExtension.class)
+class YogaServiceBuyerPlanTest {
+
+    @Spy
+    private PublicLinkServiceTemplate publicLinkServiceTemplate = new PublicLinkServiceTemplate();
+    @Mock
+    private YogaBookingDomain yogaBookingDomain;
+    @Mock
+    private YogaEnvAccess yogaEnvAccess;
+    @Mock
+    private PasswordSetupDomain passwordSetupDomain;
+    @Mock
+    private CoreUserService coreUserService;
+    @Mock
+    private CoreSellerPaymentPlanService coreSellerPaymentPlanService;
+    @InjectMocks
+    private YogaService service;
+
+    private YogaEnvModel environment() {
+        return YogaEnvModel.builder()
+                .envId("env-1")
+                .sellerUsername("seller01")
+                .productName("Yoga")
+                .build();
+    }
+
+    private SellerPlanModel countdownPlan() {
+        return SellerPlanModel.builder()
+                .sellerPlanCode("plan-1")
+                .envId("env-1")
+                .buyerUsername("buyer01")
+                .quotaType(SellerPlanModel.QUOTA_DAYS)
+                .totalDays(7)
+                .usedDays(2)
+                .remainingDays(5)
+                .validFrom("2026-11-26")
+                .validUntil("2026-12-02")
+                .expired(false)
+                .state("ACTIVE")
+                .build();
+    }
+
+    @Test
+    void calendarAttachesTheBuyersCountdownPlan() {
+        YogaCalendarRequest request = new YogaCalendarRequest();
+        request.setToken("token");
+        request.setWeekStart("2026-11-28");
+        when(yogaBookingDomain.calendar("token", LocalDate.of(2026, 11, 28), "buyer01"))
+                .thenReturn(List.of());
+        when(yogaEnvAccess.resolveForRead("token")).thenReturn(environment());
+        when(coreSellerPaymentPlanService.findByEnvAndBuyer("env-1", "buyer01"))
+                .thenReturn(countdownPlan());
+
+        Result<YogaOccurrencesResponse> result = service.calendar(request, "buyer01");
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getData().getBuyerPlan().getRemainingDays()).isEqualTo(5);
+        assertThat(result.getData().getBuyerPlan().getValidUntil()).isEqualTo("2026-12-02");
+    }
+
+    @Test
+    void theSellerNeverReceivesABuyerPlanSummary() {
+        YogaCalendarRequest request = new YogaCalendarRequest();
+        request.setToken("token");
+        request.setWeekStart("2026-11-28");
+        when(yogaBookingDomain.calendar("token", LocalDate.of(2026, 11, 28), "seller01"))
+                .thenReturn(List.of());
+        when(yogaEnvAccess.resolveForRead("token")).thenReturn(environment());
+
+        Result<YogaOccurrencesResponse> result = service.calendar(request, "seller01");
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getData().isSellerView()).isTrue();
+        assertThat(result.getData().getBuyerPlan()).isNull();
+        verify(coreSellerPaymentPlanService, never()).findByEnvAndBuyer("env-1", "seller01");
+    }
+}

@@ -27,6 +27,7 @@ import com.qrpublic.apartment.user.service.response.FoundUserResponse;
 import com.qrpublic.apartment.user.service.response.RegisterAdminResponse;
 import com.qrpublic.apartment.user.service.response.UserCreateResponse;
 import com.qrpublic.apartment.user.service.response.UserDeleteResponse;
+import com.qrpublic.apartment.user.service.response.UserPasswordStatusResponse;
 import com.qrpublic.apartment.user.service.response.UserUpdateResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -93,6 +94,29 @@ public class UserServiceImpl implements UserService {
                 return Result.<FoundUserResponse>success(mapToFoundUserResponse(userModel));
             }
             return Result.<FoundUserResponse>error(404, "User not found");
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<Result<UserPasswordStatusResponse>> passwordStatus(String userName) {
+        return Mono.fromCallable(() -> {
+            if (StringUtils.isBlank(userName)) {
+                return Result.<UserPasswordStatusResponse>error(400, "Username is required");
+            }
+            User account = userServiceCore.doFindUserByUsername(userName);
+            if (account == null) {
+                return Result.<UserPasswordStatusResponse>error(404, "User not found");
+            }
+
+            UserPasswordStatusResponse response = new UserPasswordStatusResponse();
+            response.setUserName(account.getUsername());
+            // Provisioning and admin reset install a generated password and set
+            // mustChangePassword. Only the account holder redeeming the setup
+            // link clears that flag, so it is the authoritative "not set yet"
+            // signal even though a BCrypt hash already exists.
+            response.setPasswordSet(StringUtils.isNotBlank(account.getPassword())
+                    && !Boolean.TRUE.equals(account.getMustChangePassword()));
+            return Result.success(response);
         }).subscribeOn(Schedulers.boundedElastic());
     }
 

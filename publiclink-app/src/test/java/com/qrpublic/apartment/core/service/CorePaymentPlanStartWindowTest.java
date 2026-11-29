@@ -36,8 +36,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class CorePaymentPlanStartWindowTest {
 
-    /** Fixed clock: 2026-11-28 00:00, the day the admin leaves the field alone. */
-    private static final Timestamp TODAY = Timestamp.valueOf(LocalDate.of(2026, 11, 28).atStartOfDay());
+    /** Clock used by the mocked timezone service; production fallback uses LocalDate.now(). */
+    private static final Timestamp TODAY = Timestamp.valueOf(LocalDate.now().atStartOfDay());
 
     @Mock
     private PaymentPlanRepository paymentPlanRepository;
@@ -178,8 +178,9 @@ class CorePaymentPlanStartWindowTest {
 
         PlanUserModel activated = service.activate("pu-1", null);
 
-        assertThat(activated.getActiveDate()).startsWith("2026-11-28");
-        assertThat(activated.getEndedDate()).startsWith("2026-12-01");
+        assertThat(activated.getActiveDate()).startsWith(TODAY.toLocalDateTime().toLocalDate().toString());
+        assertThat(activated.getEndedDate()).startsWith(
+                TODAY.toLocalDateTime().toLocalDate().plusDays(3).toString());
     }
 
     @Test

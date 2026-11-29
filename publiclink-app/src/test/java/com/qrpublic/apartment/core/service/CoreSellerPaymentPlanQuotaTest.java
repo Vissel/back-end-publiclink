@@ -1,6 +1,7 @@
 package com.qrpublic.apartment.core.service;
 
 import com.qrpublic.apartment.core.model.SellerPlanModel;
+import com.qrpublic.apartment.entity.SaleEnvironment;
 import com.qrpublic.apartment.entity.SellerPaymentPlan;
 import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
@@ -12,92 +13,207 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * A seller package counts either calendar days or bookings, chosen at creation.
- * Counting days used to mean "one booking per date" and a second slot on the
- * same date was refused, so a 7-day buyer could not take a morning and an
- * afternoon class. These cases pin the two units apart.
+ * A DAYS package is a fixed calendar window, not a bucket charged by bookings.
+ * Its countdown advances every day even when the buyer makes no reservation;
+ * BOOKINGS packages retain their original per-booking behavior.
  */
 @ExtendWith(MockitoExtension.class)
 class CoreSellerPaymentPlanQuotaTest {
+
+    private static final LocalDate TODAY = LocalDate.of(2026, 11, 28);
 
     @Mock
     private SellerPaymentPlanRepository sellerPaymentPlanRepository;
     @Mock
     private SaleEnvironmentRepository saleEnvironmentRepository;
+    @Mock
+    private CoreTimezoneService coreTimezoneService;
     @InjectMocks
     private CoreSellerPaymentPlanService service;
 
-    private SellerPaymentPlan plan(String quotaType, int total, int usedDays, int usedBookings) {
+    private SellerPaymentPlan plan(String quotaType, int total, int usedDays, int usedBookings,
+            LocalDate validFrom, LocalDate validUntil) {
         SellerPaymentPlan plan = new SellerPaymentPlan();
         plan.setSellerPlanId(7L);
         plan.setSellerPlanCode("plan-1");
-        com.qrpublic.apartment.entity.SaleEnvironment env = new com.qrpublic.apartment.entity.SaleEnvironment();
+        SaleEnvironment env = new SaleEnvironment();
         env.setEnvId("env-1");
         plan.setSaleEnvironment(env);
         plan.setQuotaType(quotaType);
         plan.setTotalDays(total);
         plan.setUsedDays(usedDays);
         plan.setUsedBookings(usedBookings);
+        plan.setValidFrom(validFrom);
+        plan.setValidUntil(validUntil);
         plan.setState("ACTIVE");
         plan.setAmountVnd(new BigDecimal("15000"));
         return plan;
     }
 
+    private SellerPaymentPlan daysPlan(int total, LocalDate validFrom) {
+        return plan(SellerPaymentPlan.QUOTA_DAYS, total, 0, 0,
+                validFrom, validFrom.plusDays(total - 1L));
+    }
+
+    private void todayIs(LocalDate date) {
+        when(coreTimezoneService.getToday()).thenReturn(date);
+    }
+
     @Test
-    void daysPlanChargesADayOnlyForANewDate() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 1, 1);
-        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1")).thenReturn(Optional.of(plan));
+    void creatingADaysPlanStartsAnInclusiveWindowToday() {
+        SaleEnvironment env = new SaleEnvironment();
+        env.setEnvId("env-1");
+        todayIs(TODAY);
+        when(saleEnvironmentRepository.findById("env-1")).thenReturn(Optional.of(env));
+        when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                .thenReturn(Optional.empty());
+        when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
-        // second slot on the same date: no new day, but the booking count grows
-        service.consumeQuota("plan-1", false);
+        SellerPlanModel result = service.createPlan("env-1", "seller", "Buyer", "buyer", null,
+                7, new BigDecimal("15000"), SellerPaymentPlan.QUOTA_DAYS);
 
-        assertThat(plan.getUsedDays()).isEqualTo(1);
-        assertThat(plan.getUsedBookings()).isEqualTo(2);
+        assertThat(result.getValidFrom()).isEqualTo("2026-11-28");
+        assertThat(result.getValidUntil()).isEqualTo("2026-12-04");
+        assertThat(result.getUsedDays()).isZero();
+        assertThat(result.getRemainingDays()).isEqualTo(7);
+        assertThat(result.isExpired()).isFalse();
+    }
+
+    @Test
+    void aDaysPlanCountsDownWithoutAnyBooking() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(2));
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                .thenReturn(Optional.of(plan));
+
+        SellerPlanModel result = service.findByEnvAndBuyer("env-1", "buyer");
+
+        assertThat(result.getUsedBookings()).isZero();
+        assertThat(result.getUsedDays()).isEqualTo(2);
+        assertThat(result.getRemainingDays()).isEqualTo(5);
+        assertThat(result.isExpired()).isFalse();
+    }
+
+    @Test
+    void theLastValidityDayStillHasOneDayLeft() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(6));
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                .thenReturn(Optional.of(plan));
+
+        SellerPlanModel result = service.findByEnvAndBuyer("env-1", "buyer");
+
+        assertThat(result.getUsedDays()).isEqualTo(6);
+        assertThat(result.getRemainingDays()).isEqualTo(1);
+        assertThat(result.isExpired()).isFalse();
+    }
+
+    @Test
+    void theDayAfterTheInclusiveEndDateIsExpired() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(7));
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                .thenReturn(Optional.of(plan));
+
+        SellerPlanModel result = service.findByEnvAndBuyer("env-1", "buyer");
+
+        assertThat(result.getUsedDays()).isEqualTo(7);
+        assertThat(result.getRemainingDays()).isZero();
+        assertThat(result.isExpired()).isTrue();
+    }
+
+    @Test
+    void bookingOnTheLastValidDayDoesNotChargeAnExtraDay() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(6));
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1"))
+                .thenReturn(Optional.of(plan));
+
+        service.consumeQuota("plan-1", false, TODAY);
+
+        assertThat(plan.getUsedDays()).isZero();
+        assertThat(plan.getUsedBookings()).isEqualTo(1);
         verify(sellerPaymentPlanRepository).save(plan);
     }
 
     @Test
-    void daysPlanChargesBothCountersOnAFreshDate() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 1, 2);
-        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1")).thenReturn(Optional.of(plan));
+    void aDaysPlanRefusesAClassAfterItsEndDate() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY);
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1"))
+                .thenReturn(Optional.of(plan));
 
-        service.consumeQuota("plan-1", true);
+        assertThatThrownBy(() -> service.consumeQuota("plan-1", false, TODAY.plusDays(7)))
+                .isInstanceOf(ApplicationException.class)
+                .hasMessageContaining("ended on 2026-12-04");
+        verify(sellerPaymentPlanRepository, never()).save(any());
+    }
+
+    @Test
+    void aDaysPlanRefusesAClassBeforeItsStartDate() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.plusDays(1));
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1"))
+                .thenReturn(Optional.of(plan));
+
+        assertThatThrownBy(() -> service.consumeQuota("plan-1", false, TODAY))
+                .isInstanceOf(ApplicationException.class)
+                .hasMessageContaining("not valid until 2026-11-29");
+        verify(sellerPaymentPlanRepository, never()).save(any());
+    }
+
+    @Test
+    void cancellingADaysPlanBookingNeverRestoresElapsedTime() {
+        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 2, 1,
+                TODAY.minusDays(2), TODAY.plusDays(4));
+        when(sellerPaymentPlanRepository.findById(7L)).thenReturn(Optional.of(plan));
+
+        service.refundQuota(7L, true);
 
         assertThat(plan.getUsedDays()).isEqualTo(2);
-        assertThat(plan.getUsedBookings()).isEqualTo(3);
+        assertThat(plan.getUsedBookings()).isZero();
     }
 
     @Test
-    void daysPlanRunsOutOnDatesNotBookings() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 2, 2, 9);
-        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1")).thenReturn(Optional.of(plan));
+    void aBookingsPlanStillConsumesOneUnitPerBooking() {
+        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 3, 0, 1, null, null);
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1"))
+                .thenReturn(Optional.of(plan));
 
-        assertThatThrownBy(() -> service.consumeQuota("plan-1", true))
-                .isInstanceOf(ApplicationException.class)
-                .hasMessageContaining("no days left (2/2)");
+        service.consumeQuota("plan-1", true, TODAY);
+
+        assertThat(plan.getUsedDays()).isEqualTo(1);
+        assertThat(plan.getUsedBookings()).isEqualTo(2);
     }
 
     @Test
-    void bookingsPlanRunsOutPerBookingEvenOnTheSameDate() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 3, 1, 3);
-        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1")).thenReturn(Optional.of(plan));
+    void aBookingsPlanStillRunsOutPerBookingOnTheSameDate() {
+        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 3, 1, 3, null, null);
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate("plan-1"))
+                .thenReturn(Optional.of(plan));
 
-        assertThatThrownBy(() -> service.consumeQuota("plan-1", false))
+        assertThatThrownBy(() -> service.consumeQuota("plan-1", false, TODAY))
                 .isInstanceOf(ApplicationException.class)
                 .hasMessageContaining("no bookings left (3/3)");
     }
 
     @Test
-    void cancellingTheLastBookingOfADateReturnsTheDay() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 2, 3);
+    void cancellingTheLastBookingsPlanDateStillReturnsItsInformationalDay() {
+        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 7, 2, 3, null, null);
         when(sellerPaymentPlanRepository.findById(7L)).thenReturn(Optional.of(plan));
 
         service.refundQuota(7L, true);
@@ -107,41 +223,74 @@ class CoreSellerPaymentPlanQuotaTest {
     }
 
     @Test
-    void cancellingOneOfSeveralBookingsOfADateKeepsTheDay() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 2, 3);
-        when(sellerPaymentPlanRepository.findById(7L)).thenReturn(Optional.of(plan));
-
-        service.refundQuota(7L, false);
-
-        assertThat(plan.getUsedDays()).isEqualTo(2);
-        assertThat(plan.getUsedBookings()).isEqualTo(2);
-    }
-
-    @Test
-    void modelReportsRemainingInTheUnitsThePlanCounts() {
-        SellerPaymentPlan days = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 2, 5);
-        SellerPaymentPlan bookings = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 7, 2, 5);
+    void modelReportsRemainingInTheUnitThePlanCounts() {
+        SellerPaymentPlan days = daysPlan(7, TODAY.minusDays(2));
+        SellerPaymentPlan bookings = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 7, 2, 5, null, null);
+        todayIs(TODAY);
         when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
                 .thenReturn(Optional.of(days), Optional.of(bookings));
 
         SellerPlanModel daysModel = service.findByEnvAndBuyer("env-1", "buyer");
         SellerPlanModel bookingsModel = service.findByEnvAndBuyer("env-1", "buyer");
 
-        // five bookings over two dates: 5 days left for a DAYS package, 2 left
-        // for a BOOKINGS package
         assertThat(daysModel.getRemainingDays()).isEqualTo(5);
         assertThat(bookingsModel.getRemainingDays()).isEqualTo(2);
-        assertThat(daysModel.getUsedBookings()).isEqualTo(5);
+        assertThat(daysModel.getUsedBookings()).isZero();
     }
 
     @Test
-    void unitCannotChangeOnceBookingsHaveStarted() {
-        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_DAYS, 7, 1, 1);
+    void extendingADaysPlanKeepsItsOriginalStartDate() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(2));
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCode("plan-1")).thenReturn(Optional.of(plan));
+        when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        SellerPlanModel result = service.updatePlan("plan-1", 10, null, null, null,
+                SellerPaymentPlan.QUOTA_DAYS);
+
+        assertThat(result.getValidFrom()).isEqualTo("2026-11-26");
+        assertThat(result.getValidUntil()).isEqualTo("2026-12-05");
+        assertThat(result.getRemainingDays()).isEqualTo(8);
+    }
+
+    @Test
+    void unitCannotChangeOnceCalendarTimeHasElapsedEvenWithoutBookings() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(1));
+        todayIs(TODAY);
         when(sellerPaymentPlanRepository.findBySellerPlanCode("plan-1")).thenReturn(Optional.of(plan));
 
         assertThatThrownBy(() -> service.updatePlan("plan-1", 7, null, null, null,
                 SellerPaymentPlan.QUOTA_BOOKINGS))
                 .isInstanceOf(ApplicationException.class)
                 .hasMessageContaining("unit cannot change");
+    }
+
+    @Test
+    void aDaysPlanUnitIsLockedFromItsCreationDate() {
+        SellerPaymentPlan plan = daysPlan(7, TODAY);
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCode("plan-1")).thenReturn(Optional.of(plan));
+
+        assertThatThrownBy(() -> service.updatePlan("plan-1", 7, null, null, null,
+                SellerPaymentPlan.QUOTA_BOOKINGS))
+                .isInstanceOf(ApplicationException.class)
+                .hasMessageContaining("unit cannot change");
+    }
+
+    @Test
+    void switchingAnUnusedBookingsPlanToDaysStartsItsWindowToday() {
+        SellerPaymentPlan plan = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 7, 0, 0, null, null);
+        todayIs(TODAY);
+        when(sellerPaymentPlanRepository.findBySellerPlanCode("plan-1")).thenReturn(Optional.of(plan));
+        when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        SellerPlanModel result = service.updatePlan("plan-1", 7, null, null, null,
+                SellerPaymentPlan.QUOTA_DAYS);
+
+        assertThat(result.getQuotaType()).isEqualTo(SellerPaymentPlan.QUOTA_DAYS);
+        assertThat(result.getValidFrom()).isEqualTo("2026-11-28");
+        assertThat(result.getValidUntil()).isEqualTo("2026-12-04");
     }
 }

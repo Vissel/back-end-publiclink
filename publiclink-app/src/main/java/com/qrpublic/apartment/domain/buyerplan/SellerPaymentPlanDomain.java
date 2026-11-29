@@ -11,6 +11,7 @@ import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.integration.OperatedUserClient;
 import com.qrpublic.apartment.model.SellerDTO;
 import com.qrpublic.apartment.model.UserType;
+import com.qrpublic.apartment.service.AccountPasswordStatusService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -24,7 +25,8 @@ import java.util.Optional;
 /**
  * Seller-defined buyer payment plans for yoga environments. Creating a plan
  * provisions the buyer account end-to-end: a generated-password account in
- * the user service, a BUYER row in publiclink-db, the plan row, and the
+ * the user service, a BUYER row in publiclink-db, the plan row (DAYS starts a
+ * creation-date validity window; BOOKINGS counts reservations), and the
  * single-use setup link delivered through the broker (and returned to the
  * caller so it is always copyable).
  */
@@ -46,6 +48,9 @@ public class SellerPaymentPlanDomain {
 
     @Autowired
     private PasswordSetupDomain passwordSetupDomain;
+
+    @Autowired
+    private AccountPasswordStatusService accountPasswordStatusService;
 
     @Transactional
     public SellerPlanModel createPlan(String token, String sellerUsername, String buyerName,
@@ -81,6 +86,9 @@ public class SellerPaymentPlanDomain {
                 com.qrpublic.apartment.core.service.CorePasswordSetupTokenService.PURPOSE_SETUP,
                 sellerUsername, sellerUsername);
         plan.setSetupLink(link.getAbsoluteLink());
+        // generateAccount installed a temporary password behind a setup ticket;
+        // the buyer has not chosen their own yet.
+        plan.setPasswordSet(false);
         return plan;
     }
 
@@ -98,7 +106,8 @@ public class SellerPaymentPlanDomain {
     public List<SellerPlanModel> listPlans(String token, String sellerUsername) {
         YogaEnvModel env = yogaEnvAccess.resolveForSeller(token, sellerUsername);
         List<SellerPlanModel> plans = coreSellerPaymentPlanService.findPlansByEnv(env.getEnvId());
-        plans.forEach(plan -> plan.setPasswordSet(isPasswordSet(plan.getBuyerUsername())));
+        plans.forEach(plan -> plan.setPasswordSet(
+                accountPasswordStatusService.isPasswordSet(plan.getBuyerUsername())));
         return plans;
     }
 
@@ -263,12 +272,6 @@ public class SellerPaymentPlanDomain {
         if (!envId.equals(plan.getEnvId())) {
             throw new ApplicationException("Plan does not belong to this page.", 403);
         }
-    }
-
-    private boolean isPasswordSet(String username) {
-        UserModel user = coreUserService.findByUsername(username);
-        return user != null
-                && user.getAuthenticationEnum() == com.qrpublic.apartment.core.model.AuthenticationEnum.BASIC;
     }
 
     private String blankToNull(String value) {

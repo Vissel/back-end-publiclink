@@ -1,5 +1,6 @@
 package com.qrpublic.apartment.controller;
 
+import com.qrpublic.apartment.constant.HeaderConstant;
 import com.qrpublic.apartment.export.ExportCache;
 import com.qrpublic.apartment.export.ExportService;
 import com.qrpublic.apartment.model.notification.NotificationCountResponse;
@@ -18,8 +19,10 @@ import com.qrpublic.apartment.saleenv.request.ExportReportRequest;
 import com.qrpublic.apartment.saleenv.request.ListSellerRequestsRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentTransferRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentWindowRequest;
+import com.qrpublic.apartment.saleenv.request.UpdateProductTitleRequest;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
 import com.qrpublic.apartment.saleenv.response.ListSellerRequestResponse;
+import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.service.NotificationService;
 import com.qrpublic.apartment.template.ResponseEntityConvertor;
@@ -77,6 +80,18 @@ public class SellerPageController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
+    }
+
+    /**
+     * Seller rename of the product displayed in an environment row. The caller
+     * comes from the JWT-forwarded header and ownership is checked in the domain.
+     */
+    @PostMapping("/product/title")
+    public Mono<ResponseEntity<ProductTitleResponse>> updateProductTitle(
+            @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String sellerUsername,
+            @Valid @RequestBody UpdateProductTitleRequest request) {
+        return Mono.fromCallable(() -> ResponseEntity.ok(sellerService.updateProductTitle(request, sellerUsername)))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     /**

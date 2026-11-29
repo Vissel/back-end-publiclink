@@ -14,12 +14,19 @@ import com.qrpublic.apartment.user.service.response.FoundUserResponse;
 import com.qrpublic.apartment.user.service.response.RegisterAdminResponse;
 import com.qrpublic.apartment.user.service.response.UserCreateResponse;
 import com.qrpublic.apartment.user.service.response.UserDeleteResponse;
+import com.qrpublic.apartment.user.service.response.UserPasswordStatusResponse;
 import com.qrpublic.apartment.user.service.response.UserUpdateResponse;
 import reactor.core.publisher.Mono;
 
 public interface UserService {
 
     Mono<Result<FoundUserResponse>> findByUserName(String userName);
+
+    /**
+     * Whether the account holder has chosen a password. A generated first
+     * password behind must-change-password is not considered set.
+     */
+    Mono<Result<UserPasswordStatusResponse>> passwordStatus(String userName);
 
     Mono<Result<UserCreateResponse>> createUser(UserCreateRequest userCreateRequest);
 

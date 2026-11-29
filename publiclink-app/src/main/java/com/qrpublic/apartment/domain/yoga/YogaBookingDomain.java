@@ -10,6 +10,7 @@ import com.qrpublic.apartment.core.service.CoreSellerPaymentPlanService;
 import com.qrpublic.apartment.core.service.CoreYogaBookingService;
 import com.qrpublic.apartment.core.service.CoreYogaClassService;
 import com.qrpublic.apartment.exception.ApplicationException;
+import com.qrpublic.apartment.service.AccountPasswordStatusService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -49,7 +50,7 @@ public class YogaBookingDomain {
     private CoreNotificationService coreNotificationService;
 
     @Autowired
-    private com.qrpublic.apartment.core.service.CoreUserService coreUserService;
+    private AccountPasswordStatusService accountPasswordStatusService;
 
     /**
      * Weekly grid for the calendar screen. weekStart must be a Monday.
@@ -132,8 +133,8 @@ public class YogaBookingDomain {
      * - seller caller: books on behalf of a plan buyer (PLAN, no buyer
      * password needed) or a walk-in name (PAY_AS_YOU_GO);
      * - buyer caller with an ACTIVE plan in this env: PLAN, requires the
-     * password-set account (authenticationMethod BASIC) and one day per
-     * date;
+     * password-set account; DAYS checks the class date against the package's
+     * validity window, BOOKINGS consumes one unit;
      * - anyone else: PAY_AS_YOU_GO with a required buyer name.
      */
     @Transactional
@@ -168,7 +169,7 @@ public class YogaBookingDomain {
                     : coreSellerPaymentPlanService.findByEnvAndBuyer(env.getEnvId(), callerUsername);
             if (plan != null && !MODE_PAYG.equals(mode)) {
                 // plan buyer booking themselves: password must be completed
-                if (!isPasswordSet(callerUsername)) {
+                if (!accountPasswordStatusService.isPasswordSet(callerUsername)) {
                     throw new ApplicationException(
                             "Please set your password with the link the seller sent before booking with your plan.",
                             403);
@@ -191,13 +192,12 @@ public class YogaBookingDomain {
         }
 
         if (MODE_PLAN.equals(mode)) {
-            // Whether this is the buyer's first plan booking on the date decides
-            // if a day is charged; the plan's own unit decides what that means
-            // for the quota. Checked before the insert, so the count is still
-            // the state of the world the booking is about to change.
+            // DAYS packages validate the requested class date against their
+            // fixed window and do not charge per booking. BOOKINGS packages
+            // still track whether this is a distinct date for information.
             boolean newDay = coreYogaBookingService.countPlanBookingsOnDate(buyerUsername, date) == 0;
             sellerPlanId = coreSellerPaymentPlanService.consumeQuota(
-                    requireActivePlan(env.getEnvId(), buyerUsername).getSellerPlanCode(), newDay);
+                    requireActivePlan(env.getEnvId(), buyerUsername).getSellerPlanCode(), newDay, date);
         }
 
         YogaBookingModel booking = coreYogaBookingService.book(classCode, date, buyerUsername,
@@ -225,9 +225,8 @@ public class YogaBookingDomain {
 
         YogaBookingModel cancelled = coreYogaBookingService.cancel(bookingCode, callerUsername);
         if (MODE_PLAN.equals(cancelled.getPaymentMode())) {
-            // The day is only worth returning when no other open plan booking
-            // still covers that date; the cancel is already flushed, so the
-            // count sees the remaining bookings.
+            // Only BOOKINGS packages have a refundable distinct-date counter.
+            // A DAYS package's elapsed calendar time is never restored.
             boolean lastOfDay = coreYogaBookingService
                     .countPlanBookingsOnDate(cancelled.getBuyerUsername(), date) == 0;
             coreSellerPaymentPlanService.refundQuota(cancelled.getSellerPlanId(), lastOfDay);
@@ -313,12 +312,6 @@ public class YogaBookingDomain {
         if (buyerName == null || buyerName.isBlank()) {
             throw new ApplicationException("Buyer name is required for a pay-as-you-go booking.", 400);
         }
-    }
-
-    private boolean isPasswordSet(String username) {
-        com.qrpublic.apartment.core.model.UserModel user = coreUserService.findByUsername(username);
-        return user != null
-                && user.getAuthenticationEnum() == com.qrpublic.apartment.core.model.AuthenticationEnum.BASIC;
     }
 
     private void notifySeller(YogaEnvModel env, YogaBookingModel booking) {

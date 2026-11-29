@@ -2,6 +2,7 @@ package com.qrpublic.apartment.controller;
 
 import com.qrpublic.apartment.model.SellerDTO;
 import com.qrpublic.apartment.constant.HeaderConstant;
+import com.qrpublic.apartment.domain.product.ProductTitleDomain;
 import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.model.notification.SellerEnvironmentListResponse;
 import com.qrpublic.apartment.model.notification.SellerListResponse;
@@ -14,8 +15,10 @@ import com.qrpublic.apartment.requestmodel.SendNotificationRequest;
 import com.qrpublic.apartment.saleenv.SaleEnvironmentService;
 import com.qrpublic.apartment.saleenv.request.ListEnvironmentRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentTransferRequest;
+import com.qrpublic.apartment.saleenv.request.UpdateProductTitleRequest;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
 import com.qrpublic.apartment.saleenv.response.ListEnvironmentResponse;
+import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
 import com.qrpublic.apartment.service.AdminService;
 import com.qrpublic.apartment.service.AdminUserService;
 import com.qrpublic.apartment.service.NotificationService;
@@ -69,6 +72,9 @@ public class AdminController {
         @Autowired
         EnvironmentTransferDomain environmentTransferDomain;
 
+        @Autowired
+        ProductTitleDomain productTitleDomain;
+
         /**
          * Display environment list for administrator to manage, including the link
          * generation
@@ -82,6 +88,20 @@ public class AdminController {
                 return adminService.getSaleEnvironment(request)
                                 .map(ResponseEntity::ok)
                                 .defaultIfEmpty(ResponseEntity.status(HttpStatus.NO_CONTENT).build());
+        }
+
+        /**
+         * Admin rename of any product, regardless of product type. The gateway
+         * restricts /admin/v1/** to admin roles; the header identifies the caller
+         * for the audit log.
+         */
+        @PostMapping("/product/title")
+        public Mono<ResponseEntity<ProductTitleResponse>> updateProductTitle(
+                        @Valid @RequestBody UpdateProductTitleRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> ResponseEntity.ok(productTitleDomain.updateForAdmin(
+                                request.getProductId(), request.getTitle(), adminUsername)))
+                                .subscribeOn(Schedulers.boundedElastic());
         }
 
         /**

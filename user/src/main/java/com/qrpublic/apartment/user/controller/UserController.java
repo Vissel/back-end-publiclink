@@ -10,6 +10,7 @@ import com.qrpublic.apartment.adapter.user.request.UserRegisterRequest;
 import com.qrpublic.apartment.adapter.user.request.UserRemoveRequest;
 import com.qrpublic.apartment.adapter.user.request.UserUserAuthRequest;
 import com.qrpublic.apartment.adapter.user.response.UserChangePasswordResponse;
+import com.qrpublic.apartment.adapter.user.response.UserPasswordStatusResponse;
 import com.qrpublic.apartment.adapter.user.response.UserRegisterResponse;
 import com.qrpublic.apartment.adapter.user.response.UserRemoveResponse;
 import com.qrpublic.apartment.adapter.user.response.UserUserAuthResponse;
@@ -66,6 +67,26 @@ public class UserController {
                         return ResponseEntity.ok(toFindUserResponse(result.getData()));
                     }
                     return ResponseEntity.status(result.getErrorCode()).<FindUserResponse>body(null);
+                });
+    }
+
+    /**
+     * Internal password-readiness read. Returns no hash or other credential
+     * material; the gateway denies this path from the outside and publiclink-app
+     * calls it server-to-server for seller plan lists and buyer booking checks.
+     */
+    @PostMapping("/passwordStatus")
+    public Mono<Result<UserPasswordStatusResponse>> passwordStatus(@RequestBody FindUserRequest request) {
+        return userService.passwordStatus(request.getUserName())
+                .map(result -> {
+                    if (result.isSuccess()) {
+                        UserPasswordStatusResponse response = new UserPasswordStatusResponse();
+                        response.setUserName(result.getData().getUserName());
+                        response.setPasswordSet(result.getData().isPasswordSet());
+                        return Result.success(response);
+                    }
+                    return Result.<UserPasswordStatusResponse>error(result.getErrorCode(),
+                            result.getErrorMessage());
                 });
     }
 

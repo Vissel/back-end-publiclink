@@ -15,13 +15,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Core layer for seller-defined buyer payment plans (days mapped to a VND
- * amount). Day consumption/refund runs under a pessimistic write lock so
- * concurrent bookings cannot oversell days.
+ * Core layer for seller-defined buyer payment plans. DAYS packages are fixed
+ * calendar windows beginning on their creation date; BOOKINGS packages consume
+ * one unit per reservation. Booking writes run under a pessimistic row lock so
+ * concurrent requests cannot oversell a booking-count package.
  */
 @Slf4j
 @Service
@@ -33,6 +36,9 @@ public class CoreSellerPaymentPlanService {
     @Autowired
     private SaleEnvironmentRepository saleEnvironmentRepository;
 
+    @Autowired
+    private CoreTimezoneService coreTimezoneService;
+
     @Transactional
     public SellerPlanModel createPlan(String envId, String sellerUsername, String buyerName,
             String buyerUsername, String buyerEmail, int totalDays, BigDecimal amountVnd, String quotaType) {
@@ -40,6 +46,9 @@ public class CoreSellerPaymentPlanService {
                 .orElseThrow(() -> new ResourceNotFoundException("Environment not found: " + envId));
         if (sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername(envId, buyerUsername).isPresent()) {
             throw new ApplicationException("This buyer already has a plan in this environment.", 409);
+        }
+        if (totalDays <= 0) {
+            throw new ApplicationException("The plan must cover at least one day or booking.", 400);
         }
 
         SellerPaymentPlan plan = new SellerPaymentPlan();
@@ -53,6 +62,9 @@ public class CoreSellerPaymentPlanService {
         plan.setUsedDays(0);
         plan.setUsedBookings(0);
         plan.setQuotaType(normalizeQuotaType(quotaType));
+        if (SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType())) {
+            setWindowFrom(plan, coreTimezoneService.getToday());
+        }
         plan.setAmountVnd(amountVnd);
         plan.setState("ACTIVE");
         return toModel(sellerPaymentPlanRepository.save(plan));
@@ -60,29 +72,47 @@ public class CoreSellerPaymentPlanService {
 
     /**
      * Seller tops up / edits the plan: quota, amount and unit; the buyer
-     * identity stays fixed. The unit may only change while nothing has been
-     * consumed, because the stored counters mean different things per unit.
+     * identity stays fixed. A unit may only change before the package starts:
+     * a DAYS package starts on creation, a BOOKINGS package on its first used
+     * unit. Extending a DAYS package keeps its original start date.
      */
     @Transactional
     public SellerPlanModel updatePlan(String sellerPlanCode, Integer totalDays, BigDecimal amountVnd,
             String buyerEmail, String state, String quotaType) {
         SellerPaymentPlan plan = getByCode(sellerPlanCode);
+        LocalDate today = coreTimezoneService.getToday();
         if (quotaType != null && !quotaType.isBlank()) {
             String wanted = normalizeQuotaType(quotaType);
             if (!wanted.equals(plan.getQuotaType())) {
-                if (plan.getUsedDays() > 0 || plan.getUsedBookings() > 0) {
+                boolean dateWindowStarted = SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType())
+                        && plan.getValidFrom() != null && !plan.getValidFrom().isAfter(today);
+                if (dateWindowStarted || plan.getUsedDays() > 0 || plan.getUsedBookings() > 0) {
                     throw new ApplicationException(
-                            "The package unit cannot change once bookings have started.", 400);
+                            "The package unit cannot change once the package has started.", 400);
                 }
                 plan.setQuotaType(wanted);
             }
         }
         if (totalDays != null) {
-            if (totalDays < usedOf(plan)) {
+            if (totalDays <= 0) {
+                throw new ApplicationException("Total must be at least one.", 400);
+            }
+            if (totalDays < usedOf(plan, today)) {
                 throw new ApplicationException("Total cannot go below the "
                         + unitName(plan) + " already used.", 400);
             }
             plan.setTotalDays(totalDays);
+        }
+        if (SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType())) {
+            // Migration and creation both set valid_from. The fallback only
+            // protects an old row if the application starts before Liquibase.
+            if (plan.getValidFrom() == null) {
+                plan.setValidFrom(today);
+            }
+            plan.setValidUntil(plan.getValidFrom().plusDays(plan.getTotalDays() - 1L));
+        } else {
+            plan.setValidFrom(null);
+            plan.setValidUntil(null);
         }
         if (amountVnd != null) {
             plan.setAmountVnd(amountVnd);
@@ -103,15 +133,27 @@ public class CoreSellerPaymentPlanService {
                 : SellerPaymentPlan.QUOTA_DAYS;
     }
 
-    /** Units consumed so far, counted in the unit this plan uses. */
-    private static int usedOf(SellerPaymentPlan plan) {
-        return SellerPaymentPlan.QUOTA_BOOKINGS.equals(plan.getQuotaType())
-                ? plan.getUsedBookings()
-                : plan.getUsedDays();
+    /** Units used so far, counted in the unit this plan uses. */
+    private static int usedOf(SellerPaymentPlan plan, LocalDate today) {
+        if (SellerPaymentPlan.QUOTA_BOOKINGS.equals(plan.getQuotaType())) {
+            return plan.getUsedBookings();
+        }
+        if (plan.getValidFrom() == null) {
+            // Pre-migration fallback; changeset 041 gives every stored DAYS row
+            // a window, and every newly created row gets one above.
+            return Math.max(0, Math.min(plan.getTotalDays(), plan.getUsedDays()));
+        }
+        long elapsed = ChronoUnit.DAYS.between(plan.getValidFrom(), today);
+        return (int) Math.max(0, Math.min(plan.getTotalDays(), elapsed));
     }
 
     private static String unitName(SellerPaymentPlan plan) {
         return SellerPaymentPlan.QUOTA_BOOKINGS.equals(plan.getQuotaType()) ? "bookings" : "days";
+    }
+
+    private static void setWindowFrom(SellerPaymentPlan plan, LocalDate start) {
+        plan.setValidFrom(start);
+        plan.setValidUntil(start.plusDays(plan.getTotalDays() - 1L));
     }
 
     @Transactional(readOnly = true)
@@ -141,39 +183,60 @@ public class CoreSellerPaymentPlanService {
     }
 
     /**
-     * Consume plan quota under a row lock. The booking count always grows; a
-     * day grows only when {@code newDay} says the buyer had no PLAN booking on
-     * that date yet, which is what lets a DAYS package pay for several slots in
-     * one day with a single unit. Exhaustion is judged on the unit the plan
-     * counts, so a BOOKINGS package runs out per booking instead of per date.
+     * Reserve one booking under a row lock. DAYS packages do not charge a day:
+     * their countdown is elapsed calendar time, and the requested class date
+     * must fall inside the inclusive validity window. BOOKINGS packages keep
+     * their per-booking quota; {@code newDay} only maintains their informational
+     * distinct-date counter.
      */
     @Transactional
-    public Long consumeQuota(String sellerPlanCode, boolean newDay) {
+    public Long consumeQuota(String sellerPlanCode, boolean newDay, LocalDate bookingDate) {
         SellerPaymentPlan plan = sellerPaymentPlanRepository.findBySellerPlanCodeForUpdate(sellerPlanCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Seller plan not found: " + sellerPlanCode));
         if (!"ACTIVE".equals(plan.getState())) {
             throw new ApplicationException("This buyer's payment plan is not active.", 403);
         }
-        if (usedOf(plan) >= plan.getTotalDays()) {
-            throw new ApplicationException("The buyer's payment plan has no " + unitName(plan) + " left ("
-                    + usedOf(plan) + "/" + plan.getTotalDays() + ").", 403);
+        if (bookingDate == null) {
+            throw new ApplicationException("A booking date is required.", 400);
         }
-        if (newDay) {
+
+        LocalDate today = coreTimezoneService.getToday();
+        if (SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType())) {
+            if (plan.getValidFrom() == null || plan.getValidUntil() == null) {
+                throw new ApplicationException(
+                        "This date package has no validity window. Ask the seller to update it.", 400);
+            }
+            if (bookingDate.isBefore(plan.getValidFrom())) {
+                throw new ApplicationException("The buyer's date package is not valid until "
+                        + plan.getValidFrom() + ".", 403);
+            }
+            if (bookingDate.isAfter(plan.getValidUntil())) {
+                throw new ApplicationException("The buyer's date package ended on "
+                        + plan.getValidUntil() + ".", 403);
+            }
+        }
+
+        int used = usedOf(plan, today);
+        if (used >= plan.getTotalDays()) {
+            throw new ApplicationException("The buyer's payment plan has no " + unitName(plan) + " left ("
+                    + used + "/" + plan.getTotalDays() + ").", 403);
+        }
+        if (SellerPaymentPlan.QUOTA_BOOKINGS.equals(plan.getQuotaType()) && newDay) {
             plan.setUsedDays(plan.getUsedDays() + 1);
         }
         plan.setUsedBookings(plan.getUsedBookings() + 1);
         plan.setUpdatedAt(new Timestamp(System.currentTimeMillis()));
         sellerPaymentPlanRepository.save(plan);
-        log.info("Consumed plan quota [{}] unit [{}] for buyer [{}], days={}/{}, bookings={}",
+        log.info("Reserved plan [{}] unit [{}] for buyer [{}], used={}/{}, bookings={}",
                 sellerPlanCode, plan.getQuotaType(), plan.getBuyerUsername(),
-                plan.getUsedDays(), plan.getTotalDays(), plan.getUsedBookings());
+                used, plan.getTotalDays(), plan.getUsedBookings());
         return plan.getSellerPlanId();
     }
 
     /**
      * Return quota for a cancelled PLAN booking. The booking count always
-     * drops; a day is only returned when {@code lastOfDay} says no other open
-     * PLAN booking remains on that date, otherwise the day is still in use.
+     * drops. Elapsed calendar days in a DAYS package can never be restored;
+     * only a BOOKINGS package returns its informational distinct-date unit.
      * Never fails the cancel when the plan row is gone (historical booking).
      */
     @Transactional
@@ -185,13 +248,14 @@ public class CoreSellerPaymentPlanService {
             if (plan.getUsedBookings() > 0) {
                 plan.setUsedBookings(plan.getUsedBookings() - 1);
             }
-            if (lastOfDay && plan.getUsedDays() > 0) {
+            if (SellerPaymentPlan.QUOTA_BOOKINGS.equals(plan.getQuotaType())
+                    && lastOfDay && plan.getUsedDays() > 0) {
                 plan.setUsedDays(plan.getUsedDays() - 1);
             }
             plan.setUpdatedAt(new Timestamp(System.currentTimeMillis()));
             sellerPaymentPlanRepository.save(plan);
-            log.info("Refunded plan quota for plan id {}, days={}/{}, bookings={}", sellerPlanId,
-                    plan.getUsedDays(), plan.getTotalDays(), plan.getUsedBookings());
+            log.info("Refunded booking quota for plan id {}, unit {}, days={}/{}, bookings={}", sellerPlanId,
+                    plan.getQuotaType(), plan.getUsedDays(), plan.getTotalDays(), plan.getUsedBookings());
         });
     }
 
@@ -201,6 +265,10 @@ public class CoreSellerPaymentPlanService {
     }
 
     public SellerPlanModel toModel(SellerPaymentPlan plan) {
+        LocalDate today = coreTimezoneService.getToday();
+        int used = usedOf(plan, today);
+        boolean days = SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType());
+        boolean expired = days && plan.getValidUntil() != null && today.isAfter(plan.getValidUntil());
         return SellerPlanModel.builder()
                 .sellerPlanCode(plan.getSellerPlanCode())
                 .envId(plan.getSaleEnvironment().getEnvId())
@@ -209,10 +277,13 @@ public class CoreSellerPaymentPlanService {
                 .buyerUsername(plan.getBuyerUsername())
                 .buyerEmail(plan.getBuyerEmail())
                 .totalDays(plan.getTotalDays())
-                .usedDays(plan.getUsedDays())
+                .usedDays(days ? used : plan.getUsedDays())
                 .usedBookings(plan.getUsedBookings())
                 .quotaType(plan.getQuotaType())
-                .remainingDays(Math.max(0, plan.getTotalDays() - usedOf(plan)))
+                .remainingDays(Math.max(0, plan.getTotalDays() - used))
+                .validFrom(days && plan.getValidFrom() != null ? plan.getValidFrom().toString() : null)
+                .validUntil(days && plan.getValidUntil() != null ? plan.getValidUntil().toString() : null)
+                .expired(expired)
                 .amountVnd(plan.getAmountVnd())
                 .state(plan.getState())
                 .createdAt(DateUtils.dateToString(plan.getCreatedAt()))

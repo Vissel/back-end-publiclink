@@ -276,8 +276,9 @@ on a fresh install.**
    `SuperAdminController` is `POST /publiclink/admin/internal/registerUser`, and the
    gateway only permits `/publiclink/api/v1/publish/**` under that prefix —
    `/publiclink/admin/**` requires `authenticated()`. Chicken-and-egg.
-3. **`setup-server.sh` provisions OS/nginx/systemd/RSA keys only** — zero `mysql` /
-   `CREATE DATABASE` statements. Database and DB users are manual steps.
+3. **`setup-server.sh` (in the separate `publiclink-deployment` repository) provisions
+   OS/nginx/systemd/RSA keys only** — zero `mysql` / `CREATE DATABASE` statements.
+   Database and DB users are manual steps.
 4. **The only unauthenticated user-creating path creates a Seller**, not an admin:
    `/publiclink/api/v1/publish/register` is `permitAll()` but hard-codes
    `role = SELLER` and (caveat 1 above) forwards no password.

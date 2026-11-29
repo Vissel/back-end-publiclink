@@ -118,6 +118,9 @@
     <changeSet id="040" author="thach">
         <sqlFile path="db/changelog/changeset-040-add-requested-plan-start.sql"/>
     </changeSet>
+    <changeSet id="041" author="thach">
+        <sqlFile path="db/changelog/changeset-041-seller-plan-validity-window.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

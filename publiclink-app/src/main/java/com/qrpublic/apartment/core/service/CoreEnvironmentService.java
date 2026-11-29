@@ -107,6 +107,7 @@ public class CoreEnvironmentService {
 
     private ProductModel toProductModel(Product p) {
         ProductModel m = new ProductModel();
+        m.setProductId(p.getProductId());
         m.setProductName(p.getProductName());
         m.setQuantity(p.getAmount());
         m.setUnit(p.getUnit());

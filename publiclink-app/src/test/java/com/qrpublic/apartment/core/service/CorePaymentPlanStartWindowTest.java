@@ -36,7 +36,10 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class CorePaymentPlanStartWindowTest {
 
-    /** Clock used by the mocked timezone service; production fallback uses LocalDate.now(). */
+    /**
+     * Clock used by the mocked timezone service; production fallback uses
+     * LocalDate.now().
+     */
     private static final Timestamp TODAY = Timestamp.valueOf(LocalDate.now().atStartOfDay());
 
     @Mock

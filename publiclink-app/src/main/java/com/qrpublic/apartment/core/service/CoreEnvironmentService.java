@@ -92,6 +92,9 @@ public class CoreEnvironmentService {
         SellerModel sellerModel = new SellerModel();
         sellerModel.setUsername(env.getRequest().getSellerName());
         model.setSeller(sellerModel);
+        // Resolved inside this @Transactional read so the DTO layer only ever sees a
+        // plain string: the creator lives on the request, not on the environment.
+        model.setCreatedBy(env.getRequest().resolveCreatorName());
 
         // Set pricing totals
         if (!pricings.isEmpty()) {

@@ -73,7 +73,11 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
                         "LEFT JOIN se.request r " +
                         "LEFT JOIN r.createdBy cb " +
                         "WHERE (:createdAt IS NULL OR DATE(se.createdAt) = DATE(:createdAt)) " +
-                        "AND (:createdBy IS NULL OR cb.userName LIKE CONCAT('%', :createdBy, '%')) " +
+                        // Mirrors Request.resolveCreatorName: the caller username recorded since
+                        // changeset 043, falling back to the legacy created_by display name. Both
+                        // are needed or the Created By box silently matches nothing.
+                        "AND (:createdBy IS NULL OR r.createdByUsername LIKE CONCAT('%', :createdBy, '%') " +
+                        "OR cb.name LIKE CONCAT('%', :createdBy, '%')) " +
                         "AND (:sellerName IS NULL OR r.sellerName LIKE CONCAT('%',:sellerName,'%')) " +
                         "AND (:requestUuid IS NULL OR r.reqUUID LIKE CONCAT('%', :requestUuid, '%'))")
         Page<SaleEnvironment> findByFilters(
@@ -87,7 +91,8 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
         List<SaleEnvironment> findExpiredEnvironments(@Param("now") Timestamp now);
 
         @Modifying
-        @Query("UPDATE SaleEnvironment se SET se.state = false, se.endedAt = :now WHERE se.envId = :envId")
+        @Query("UPDATE SaleEnvironment se SET se.state = false, se.endedAt = :now " +
+                        "WHERE se.envId = :envId AND se.state = true")
         int expireEnvironment(@Param("envId") String envId, @Param("now") Timestamp now);
 
         @Query("SELECT o.saleEnvironment.envId, COUNT(o) FROM Order o WHERE o.saleEnvironment.envId IN :ids GROUP BY o.saleEnvironment.envId")

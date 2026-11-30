@@ -217,38 +217,68 @@ public class SellerServiceImpl implements SellerService {
             throw new ApplicationException("Authentication is required.", 401);
         }
 
-        final String uuid = request.getRequestUuid().trim();
-        final SaleEnvironment env = saleEnvironmentRepository.findByRequestReqUuid(uuid)
-                .orElseThrow(() -> new ResourceNotFoundException("Environment not found: " + uuid));
-
+        final SaleEnvironment env = findEnvironment(request.getRequestUuid());
         final String owner = env.getRequest() != null ? env.getRequest().getSellerName() : null;
         if (!sellerUsername.trim().equals(owner)) {
             throw new ApplicationException("This environment belongs to another seller.", 403);
         }
+        return applyWindowUpdate(env, request.getEndAt(), owner, sellerUsername);
+    }
 
+    /**
+     * Admin edit of the sale window: same mechanics as the seller path, but the
+     * caller is the gateway-verified admin role rather than the environment
+     * owner, so the ownership comparison is skipped while the paid-plan ceiling
+     * still binds the owner.
+     */
+    @Override
+    @org.springframework.transaction.annotation.Transactional
+    public SaleEnvDTO updateEnvironmentWindowForAdmin(UpdateEnvironmentWindowRequest request) {
+        if (request == null || !StringUtils.hasText(request.getRequestUuid()) || request.getEndAt() == null) {
+            throw new ApplicationException("requestUuid and endAt are required.", 400);
+        }
+        final SaleEnvironment env = findEnvironment(request.getRequestUuid());
+        final String owner = env.getRequest() != null ? env.getRequest().getSellerName() : null;
+        return applyWindowUpdate(env, request.getEndAt(), owner, "admin");
+    }
+
+    private SaleEnvironment findEnvironment(String requestUuid) {
+        final String uuid = requestUuid.trim();
+        return saleEnvironmentRepository.findByRequestReqUuid(uuid)
+                .orElseThrow(() -> new ResourceNotFoundException("Environment not found: " + uuid));
+    }
+
+    private SaleEnvDTO applyWindowUpdate(SaleEnvironment env, Long endAtMillis,
+            String owner, String callerLabel) {
+        final String uuid = env.getRequest() != null ? env.getRequest().getReqUUID() : null;
         final java.sql.Timestamp now = new java.sql.Timestamp(coreTimezoneService.getNow().getTime());
         final java.sql.Timestamp currentEnd = env.getWillEndedAt();
         if (!env.isState() || (currentEnd != null && !currentEnd.after(now))) {
             throw new ApplicationException("This sale is already closed.", 400);
         }
 
-        final java.sql.Timestamp newEnd = new java.sql.Timestamp(request.getEndAt());
+        final java.sql.Timestamp newEnd = new java.sql.Timestamp(endAtMillis);
         if (!newEnd.after(now)) {
-            // Closing now: flip state through the entity and stamp ended_at with
-            // the scheduler's own update, because ended_at is mapped
-            // insertable/updatable = false and cannot be written this way.
-            env.setState(false);
+            // Closing now: the shared expire path performs the live->closed
+            // flip and stamps ended_at (mapped insertable/updatable = false, so
+            // only that update can write it), and returns the plan slot this
+            // link was holding. Flipping state here first would make that
+            // update match nothing and leak the slot. The in-memory flip below
+            // is only what the DTO reports back.
             env.setWillEndedAt(now);
             saleEnvironmentRepository.save(env);
             coreSaleEnvironmentService.expireEnvironment(env.getEnvId(), now);
-            log.info("Seller [{}] closed the sale [{}] immediately", sellerUsername, uuid);
+            env.setState(false);
+            log.info("Caller [{}] closed the sale [{}] immediately", callerLabel, uuid);
             return SaleEnvConvertor.buildEnvDTO(env).build();
         }
 
         if (currentEnd == null || newEnd.after(currentEnd)) {
             // Extending: the only ceiling is what the seller has paid for, and
             // the link has to outlive the end it was minted for.
-            enforcePlanCoverage(sellerUsername.trim(), newEnd);
+            if (StringUtils.hasText(owner)) {
+                enforcePlanCoverage(owner.trim(), newEnd);
+            }
             final LinkModel linkModel = linkService.generateSecureUrlUntil(
                     uuid, Map.of(LinkConstant.PARAM_USERNAME, owner), newEnd);
             env.setPublicLink(linkModel.getToken());
@@ -256,7 +286,7 @@ public class SellerServiceImpl implements SellerService {
 
         env.setWillEndedAt(newEnd);
         saleEnvironmentRepository.save(env);
-        log.info("Seller [{}] moved the closing time of [{}] to {}", sellerUsername, uuid, newEnd);
+        log.info("Caller [{}] moved the closing time of [{}] to {}", callerLabel, uuid, newEnd);
         return SaleEnvConvertor.buildEnvDTO(env).build();
     }
 

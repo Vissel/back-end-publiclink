@@ -9,6 +9,7 @@ import com.qrpublic.apartment.core.service.CoreYogaEnvironmentService;
 import com.qrpublic.apartment.domain.buyerplan.SellerPaymentPlanDomain;
 import com.qrpublic.apartment.domain.yoga.YogaBookingDomain;
 import com.qrpublic.apartment.domain.yoga.YogaClassDomain;
+import com.qrpublic.apartment.domain.yoga.YogaEnvAccess;
 import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
@@ -43,6 +44,9 @@ public class YogaSellerService {
 
     @Autowired
     private YogaBookingDomain yogaBookingDomain;
+
+    @Autowired
+    private YogaEnvAccess yogaEnvAccess;
 
     @Autowired
     private SellerPaymentPlanDomain sellerPaymentPlanDomain;
@@ -320,6 +324,44 @@ public class YogaSellerService {
 
     private int req0(Integer value) {
         return value == null ? 0 : value;
+    }
+
+    // ─── Admin passthrough ───────────────────────────────────────────────────
+    // The admin console manages any environment, so the caller identity is not
+    // the page owner. Ownership is resolved from the link token itself and the
+    // seller-scoped flows then run exactly as they do for the seller.
+
+    public Result<List<YogaClassModel>> listClassesForAdmin(String token) {
+        return listClasses(token, ownerOf(token));
+    }
+
+    public Result<YogaResultResponse<YogaClassModel>> upsertClassForAdmin(YogaClassUpsertRequest request) {
+        return upsertClass(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<YogaResultResponse<YogaClassCopyModel>> copyClassForAdmin(YogaClassCopyRequest request) {
+        return copyClass(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<Void> deleteClassForAdmin(String token, String classCode) {
+        return deleteClass(token, classCode, ownerOf(token));
+    }
+
+    public Result<List<SellerPlanModel>> listPlansForAdmin(String token) {
+        return listPlans(token, ownerOf(token));
+    }
+
+    public Result<YogaResultResponse<YogaBookingModel>> toggleBookingForAdmin(YogaBookingToggleRequest request) {
+        return toggleBooking(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    private String ownerOf(String token) {
+        // A blank token stays blank: the wrapped flow's own preProcess raises
+        // the 400, so a malformed request never degenerates into a 500 here.
+        if (token == null || token.isBlank()) {
+            return "";
+        }
+        return yogaEnvAccess.resolveForRead(token).getSellerUsername();
     }
 
     private LocalDate parseDate(String value) {

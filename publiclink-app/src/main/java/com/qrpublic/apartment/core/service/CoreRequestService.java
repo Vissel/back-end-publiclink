@@ -58,8 +58,19 @@ public class CoreRequestService {
         });
     }
 
+    /**
+     * Creates the request row a sale environment is later attached to.
+     *
+     * @param createdByUsername the authenticated caller (gateway-forwarded
+     *                          X-User-ID): the admin generating a link for a
+     *                          seller,
+     *                          or the seller themselves on the self-service path.
+     *                          Blank means the caller was anonymous, and is stored
+     *                          as
+     *                          NULL rather than an empty string.
+     */
     @Transactional
-    public RequestModel generateRequestForSeller(SellerDTO sellerDTO) {
+    public RequestModel generateRequestForSeller(SellerDTO sellerDTO, String createdByUsername) {
         User seller = coreUserService.findSeller(sellerDTO);
         String sellerName = null;
 
@@ -70,6 +81,8 @@ public class CoreRequestService {
         requestEntity.setReqUUID(UUID.randomUUID().toString());
         requestEntity.setSellerName(sellerName); // can be null if not found
         requestEntity.setAuthenticated(false);
+        requestEntity.setCreatedByUsername(
+                createdByUsername != null && !createdByUsername.isBlank() ? createdByUsername.trim() : null);
 
         // Persist pricing if provided
         if (sellerDTO.getPrice() != null) {

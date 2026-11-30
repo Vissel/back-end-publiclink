@@ -23,6 +23,11 @@ public interface RequestService {
 
     public Request saveAuthenticatedRequest(long requestId);
 
-    Mono<CreateRequestIdResponse> generateRequestId(CreateRequestIdRequest request);
+    /**
+     * @param createdByUsername the authenticated caller from the gateway-forwarded
+     *                          X-User-ID header, recorded on the request as its
+     *                          creator. Never taken from the request body.
+     */
+    Mono<CreateRequestIdResponse> generateRequestId(CreateRequestIdRequest request, String createdByUsername);
 
 }

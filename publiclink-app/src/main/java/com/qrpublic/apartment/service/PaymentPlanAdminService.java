@@ -139,14 +139,19 @@ public class PaymentPlanAdminService {
 
             @Override
             public CheckPlanResponse process() {
-                // A product type narrows the gate to the plan group that kind of
-                // link has to be paid for by. Without one the answer stays about
-                // the account in general, which is what the workspace banner asks.
-                String planGroup = request.getProductType() == null || request.getProductType().isBlank()
-                        ? null
-                        : com.qrpublic.apartment.model.PlanGroup.fromProductType(request.getProductType()).name();
-                com.qrpublic.apartment.core.model.PlanGateModel gate = paymentPlanService
-                        .evaluate(request.getUsername().trim(), planGroup);
+                // The product type no longer narrows the gate to a purpose
+                // group: any running plan pays for any kind of link, product or
+                // booking alike, so the answer is about the account - or the
+                // picked row - and never about a group mismatch.
+                String planGroup = null;
+                // A picked plan narrows it further: the verdict then describes
+                // exactly the row the seller is looking at, so the message can
+                // name that plan's window and slots.
+                boolean selected = request.getPlanUserCode() != null && !request.getPlanUserCode().isBlank();
+                com.qrpublic.apartment.core.model.PlanGateModel gate = selected
+                        ? paymentPlanService.evaluateAssignment(request.getUsername().trim(),
+                                request.getPlanUserCode().trim(), planGroup)
+                        : paymentPlanService.evaluate(request.getUsername().trim(), planGroup);
                 CheckPlanResponse response = new CheckPlanResponse();
                 response.setAllowed(gate.isAllowed());
                 response.setRemaining(gate.getRemaining());

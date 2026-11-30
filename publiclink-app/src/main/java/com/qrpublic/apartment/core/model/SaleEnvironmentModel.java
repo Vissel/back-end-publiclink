@@ -22,6 +22,14 @@ public class SaleEnvironmentModel {
     private String plannedStartedAt;
 
     private SellerModel seller;
+
+    /**
+     * Username of whoever generated the link, resolved from the request: the
+     * recorded creator when there is one, else the legacy {@code created_by}
+     * display name, else null (rows predating changeset 043).
+     */
+    private String createdBy;
+
     private List<ProductModel> products;
     private List<OrderModel> orders;
 

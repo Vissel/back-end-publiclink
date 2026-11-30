@@ -195,9 +195,7 @@ public class NotificationService {
                 return recipientPage.getContent().stream()
                         .map(r -> {
                             User sender = senderMap.get(r.getNotification().getCreatedBy());
-                            return toDTO(r,
-                                    sender != null ? sender.getName() : r.getNotification().getCreatedBy(),
-                                    sender != null ? sender.getLink() : "");
+                            return toDTO(r, displaySenderName(sender), displaySenderLink(sender));
                         })
                         .collect(Collectors.toList());
             }
@@ -237,9 +235,7 @@ public class NotificationService {
                 String createdBy = recipient.getNotification().getCreatedBy();
                 List<User> senders = userRepository.findByUserNames(List.of(createdBy));
                 User sender = senders.isEmpty() ? null : senders.get(0);
-                NotificationDTO dto = toDTO(recipient,
-                        sender != null ? sender.getName() : createdBy,
-                        sender != null ? sender.getLink() : "");
+                NotificationDTO dto = toDTO(recipient, displaySenderName(sender), displaySenderLink(sender));
                 fillPaymentRef(dto);
                 return dto;
             }
@@ -372,8 +368,8 @@ public class NotificationService {
                         .map(se -> {
                             String productName = se.getRequest().getProducts() != null
                                     && !se.getRequest().getProducts().isEmpty()
-                                    ? se.getRequest().getProducts().get(0).getProductName()
-                                    : CommonConstant.EMPTY;
+                                            ? se.getRequest().getProducts().get(0).getProductName()
+                                            : CommonConstant.EMPTY;
                             return new EnvironmentItem(
                                     se.getRequest().getReqUUID(),
                                     productName,
@@ -387,6 +383,42 @@ public class NotificationService {
                 return new SellerEnvironmentListResponse(List.of(sellerEnv));
             }
         });
+    }
+
+    /**
+     * Whether the bell must show this sender generically rather than personally.
+     * <p>
+     * The {@code UserType} enum only carries SELLER and BUYER, so any other value
+     * on the business row is an admin role (the data holds "Admin" and
+     * "Badminton_Admin", with inconsistent casing) - and an account with no
+     * business row at all is an admin too, which is how admins are provisioned.
+     * Either way a seller has no reason to learn a staff member's real name, or
+     * even their login, so the display name is dropped and the frontend renders
+     * its localized "Administrator" label instead.
+     */
+    private static boolean isAdministrative(User sender) {
+        if (sender == null) {
+            return true;
+        }
+        String type = sender.getType() == null ? "" : sender.getType().trim();
+        return type.isEmpty()
+                || (!"SELLER".equalsIgnoreCase(type) && !"BUYER".equalsIgnoreCase(type));
+    }
+
+    /** Null means "render the generic administrator label". */
+    private static String displaySenderName(User sender) {
+        if (isAdministrative(sender)) {
+            return null;
+        }
+        // A seller without a display name still must not fall through to the
+        // administrator label; their login identifies them to their own customers.
+        return sender.getName() != null && !sender.getName().isBlank()
+                ? sender.getName()
+                : sender.getUserName();
+    }
+
+    private static String displaySenderLink(User sender) {
+        return isAdministrative(sender) ? "" : sender.getLink();
     }
 
     private static NotificationDTO toDTO(NotificationRecipient recipient, String senderName, String senderEmail) {
@@ -437,7 +469,9 @@ public class NotificationService {
         }
     }
 
-    /** Catalog entries may carry no description, so the plan code is the fallback. */
+    /**
+     * Catalog entries may carry no description, so the plan code is the fallback.
+     */
     private static String planLabel(PaymentModel payment) {
         if (payment.getPlan() == null) {
             return null;

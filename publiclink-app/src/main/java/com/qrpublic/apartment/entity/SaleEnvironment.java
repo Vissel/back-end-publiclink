@@ -53,6 +53,15 @@ public class SaleEnvironment {
     @Column(name = "transfer_code", length = 36)
     private String transferCode;
 
+    /**
+     * plan_user_code of the assignment whose environment slot this link holds,
+     * stamped when the slot is consumed. When the environment ends the slot is
+     * returned to exactly this assignment, because a plan sells N links at a
+     * time, not N links forever. Null on rows created before changeset-042.
+     */
+    @Column(name = "plan_user_code", length = 36)
+    private String planUserCode;
+
     @OneToMany(mappedBy = "saleEnvironment", cascade = CascadeType.ALL)
     @OrderBy(value = "orderedAt DESC")
     private List<Order> listOrder;

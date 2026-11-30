@@ -631,11 +631,154 @@ public class CorePaymentPlanService {
         return gate;
     }
 
+    /**
+     * Consume one slot from the plan the caller actually picked. The wizards
+     * show every running plan with its own remaining count, so the verdict and
+     * the spend have to follow that row rather than whichever one the query
+     * sorted first: a seller holding two plans chose one of them on screen.
+     * A blank code keeps the oldest-usable behaviour.
+     */
+    @Transactional
+    public PlanGateModel consumeOne(String username, String planGroup, String planUserCode) {
+        if (planUserCode == null || planUserCode.isBlank()) {
+            return consumeOne(username, planGroup);
+        }
+        String code = planUserCode.trim();
+        // Same lock as the unselected path, so a close returning a slot and a
+        // creation spending one can never race the counter.
+        PlanGateModel verdict = evaluateAssignment(username, code, planGroup);
+        if (!verdict.isAllowed()) {
+            return verdict;
+        }
+        PaymentPlanUser assignment = paymentPlanUserRepository.findByPlanUserCodeForUpdate(code)
+                .orElse(null);
+        if (assignment == null) {
+            return evaluateAssignment(username, code, planGroup);
+        }
+        assignment.setUsedCount(assignment.getUsedCount() + 1);
+        paymentPlanUserRepository.save(assignment);
+        log.info("Consumed environment slot for [{}] from selected plan [{}] ({}), used={}/{}, deadline={}",
+                username, code, planGroupOf(assignment.getPlan()), assignment.getUsedCount(),
+                assignment.getEnvQuota(), assignment.getEndedDate());
+        PlanGateModel gate = allowedGate(assignment, assignment.getEnvQuota() - assignment.getUsedCount());
+        gate.setPlanGroup(planGroupOf(assignment.getPlan()));
+        return gate;
+    }
+
+    /**
+     * Gate about one specific assignment: the verdict a wizard needs once the
+     * seller picked a plan on screen. Same reason vocabulary as the
+     * account-wide gate, so the UI needs no new branch, but the message names
+     * the picked plan's own window and slots - including the one thing the
+     * account-wide message could never say: that closing a running link frees
+     * its slot again.
+     */
+    @Transactional(readOnly = true)
+    public PlanGateModel evaluateAssignment(String username, String planUserCode, String planGroup) {
+        Timestamp now = now();
+        PaymentPlanUser assignment = paymentPlanUserRepository.findByPlanUserCode(planUserCode).orElse(null);
+        if (assignment == null || !username.equals(assignment.getUser().getUserName())) {
+            return PlanGateModel.builder()
+                    .allowed(false)
+                    .reason(PlanGateModel.REASON_NO_PLAN)
+                    .message("The selected payment plan does not belong to this account. "
+                            + "Reload the plan list and pick again.")
+                    .remaining(0)
+                    .build();
+        }
+        String group = planGroupOf(assignment.getPlan());
+        if (planGroup != null && !planGroup.isBlank() && !group.equals(planGroup)) {
+            return wrongGroupGate(planGroup, List.of(assignment));
+        }
+        if (!"ACTIVE".equals(assignment.getPlanState())
+                || assignment.getExtendDays() != null
+                || assignment.getConvertsPlanUserCode() != null) {
+            return PlanGateModel.builder()
+                    .allowed(false)
+                    .reason(PlanGateModel.REASON_NO_PLAN)
+                    .message("The selected plan is not a running plan of its own. "
+                            + "Pick a running plan from the list.")
+                    .remaining(0)
+                    .planGroup(group)
+                    .build();
+        }
+        if (assignment.getActiveDate() == null || assignment.getActiveDate().after(now)) {
+            return PlanGateModel.builder()
+                    .allowed(false)
+                    .reason(PlanGateModel.REASON_NOT_STARTED)
+                    .message("The selected plan starts on " + DateUtils.dateToString(assignment.getActiveDate())
+                            + ". Please try again from that date, or contact admin via chat.")
+                    .remaining(0)
+                    .planGroup(group)
+                    .activeDate(DateUtils.dateToString(assignment.getActiveDate()))
+                    .endedDate(DateUtils.dateToString(assignment.getEndedDate()))
+                    .build();
+        }
+        if (assignment.getEndedDate() == null || !assignment.getEndedDate().after(now)) {
+            return PlanGateModel.builder()
+                    .allowed(false)
+                    .reason(PlanGateModel.REASON_EXPIRED)
+                    .message("The selected plan ended on " + DateUtils.dateToString(assignment.getEndedDate())
+                            + ". You cannot create more product links. "
+                            + "Please contact admin via chat or buy a new plan.")
+                    .remaining(0)
+                    .planGroup(group)
+                    .activeDate(DateUtils.dateToString(assignment.getActiveDate()))
+                    .endedDate(DateUtils.dateToString(assignment.getEndedDate()))
+                    .build();
+        }
+        int remaining = assignment.getEnvQuota() - assignment.getUsedCount();
+        if (remaining <= 0) {
+            return PlanGateModel.builder()
+                    .allowed(false)
+                    .reason(PlanGateModel.REASON_QUOTA_EXHAUSTED)
+                    .message("The selected plan holds " + assignment.getEnvQuota()
+                            + " link(s) at a time and every slot is running. "
+                            + "Close a running link to free its slot, or buy another plan.")
+                    .remaining(0)
+                    .planGroup(group)
+                    .activeDate(DateUtils.dateToString(assignment.getActiveDate()))
+                    .endedDate(DateUtils.dateToString(assignment.getEndedDate()))
+                    .build();
+        }
+        PlanGateModel gate = allowedGate(assignment, remaining);
+        gate.setPlanGroup(group);
+        gate.setCoverageEndedDate(DateUtils.dateToString(findPaidCoverageEnd(
+                paymentPlanUserRepository.findActiveByUserName(username), now)));
+        return gate;
+    }
+
+    /**
+     * Return one environment slot to the assignment that paid for it, called
+     * when the environment holding it ends (seller closed the sale, scheduler
+     * expired it). A plan sells N links at a time, so an ended link must not
+     * keep its slot for the rest of the paid window.
+     */
+    @Transactional
+    public void releaseOne(String planUserCode) {
+        PaymentPlanUser assignment = paymentPlanUserRepository
+                .findByPlanUserCodeForUpdate(planUserCode)
+                .orElse(null);
+        if (assignment == null) {
+            log.warn("Cannot release a slot on unknown plan [{}]", planUserCode);
+            return;
+        }
+        if (assignment.getUsedCount() <= 0) {
+            log.warn("Plan [{}] already at used=0; nothing to release", planUserCode);
+            return;
+        }
+        assignment.setUsedCount(assignment.getUsedCount() - 1);
+        paymentPlanUserRepository.save(assignment);
+        log.info("Released environment slot on plan [{}], used={}/{}", planUserCode,
+                assignment.getUsedCount(), assignment.getEnvQuota());
+    }
+
     private PlanGateModel allowedGate(PaymentPlanUser assignment, int remaining) {
         return PlanGateModel.builder()
                 .allowed(true)
                 .reason(PlanGateModel.REASON_OK)
                 .remaining(Math.max(0, remaining))
+                .planUserCode(assignment.getPlanUserCode())
                 .activeDate(DateUtils.dateToString(assignment.getActiveDate()))
                 .endedDate(DateUtils.dateToString(assignment.getEndedDate()))
                 .deadline(assignment.getEndedDate())
@@ -681,7 +824,7 @@ public class CorePaymentPlanService {
                 .allowed(false)
                 .reason(PlanGateModel.REASON_QUOTA_EXHAUSTED)
                 .message("Your payment plan has no environment slot left. "
-                        + "Please contact admin via chat or buy more.")
+                        + "Close a running link to free its slot, or contact admin via chat or buy more.")
                 .remaining(0)
                 .activeDate(DateUtils.dateToString(active.get(0).getActiveDate()))
                 .endedDate(DateUtils.dateToString(active.get(0).getEndedDate()))

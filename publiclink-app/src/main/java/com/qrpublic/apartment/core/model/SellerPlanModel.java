@@ -8,7 +8,8 @@ import java.math.BigDecimal;
 /**
  * Seller-defined buyer payment plan linked to one sale environment. The quota
  * is measured in the unit named by {@code quotaType}: DAYS is an inclusive
- * calendar window beginning at creation, while BOOKINGS is one unit per booking.
+ * calendar window beginning at creation, while BOOKINGS is one unit per
+ * booking.
  * Cross-layer identity is sellerPlanCode / username, never the DB id.
  */
 @Data

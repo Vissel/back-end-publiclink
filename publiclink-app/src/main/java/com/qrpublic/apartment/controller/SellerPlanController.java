@@ -64,10 +64,12 @@ public class SellerPlanController {
         @PostMapping("/check")
         public Mono<ResponseEntity<CheckPlanResponse>> check(
                         @RequestParam(value = "productType", required = false) String productType,
+                        @RequestParam(value = "planUserCode", required = false) String planUserCode,
                         @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String sellerUsername) {
                 CheckPlanRequest request = new CheckPlanRequest();
                 request.setUsername(sellerUsername);
                 request.setProductType(productType);
+                request.setPlanUserCode(planUserCode);
                 return Mono.fromCallable(() -> paymentPlanAdminService.checkPlan(request))
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);

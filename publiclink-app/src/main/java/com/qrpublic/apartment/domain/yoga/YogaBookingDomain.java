@@ -88,17 +88,45 @@ public class YogaBookingDomain {
         if (classes.isEmpty()) {
             return List.of();
         }
-        Map<String, Integer> bookedCounts = coreYogaBookingService.countBookedByEnvRange(env.getEnvId(), from, to);
+
+        // A class is a weekly recurring template, but its occurrences only exist
+        // while this environment is on sale. Without this clamp the calendar
+        // keeps projecting the template into weeks after the sale window ended
+        // and reports those copies as bookable - the same class then looks past
+        // in the current week and active in the next one. Sellers still see the
+        // days before the window opens so they can lay the schedule out early;
+        // buyers only ever get dates of the paid window.
+        LocalDate effectiveFrom = from;
+        LocalDate effectiveTo = to;
+        if (!callerIsSeller && env.getWillStartedAtMillis() != null) {
+            LocalDate saleStart = yogaEnvAccess.dbDateOf(env.getWillStartedAtMillis());
+            if (effectiveFrom.isBefore(saleStart)) {
+                effectiveFrom = saleStart;
+            }
+        }
+        if (env.getWillEndedAtMillis() != null) {
+            LocalDate saleEnd = yogaEnvAccess.dbDateOf(env.getWillEndedAtMillis());
+            if (effectiveTo.isAfter(saleEnd)) {
+                effectiveTo = saleEnd;
+            }
+        }
+        if (effectiveFrom.isAfter(effectiveTo)) {
+            return List.of();
+        }
+
+        Map<String, Integer> bookedCounts = coreYogaBookingService.countBookedByEnvRange(env.getEnvId(), effectiveFrom,
+                effectiveTo);
         Map<String, YogaBookingModel> myBookings = callerIsSeller || callerUsername == null
                 ? Map.of()
-                : coreYogaBookingService.findOpenByBuyerInRange(env.getEnvId(), callerUsername, from, to);
+                : coreYogaBookingService.findOpenByBuyerInRange(env.getEnvId(), callerUsername, effectiveFrom,
+                        effectiveTo);
 
         LocalDate today = yogaEnvAccess.dbToday();
         LocalTime nowTime = yogaEnvAccess.dbNowTime();
 
         List<YogaOccurrenceModel> occurrences = new ArrayList<>();
         for (YogaClassModel yogaClass : classes) {
-            for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+            for (LocalDate date = effectiveFrom; !date.isAfter(effectiveTo); date = date.plusDays(1)) {
                 if (date.getDayOfWeek().getValue() != yogaClass.getDayOfWeek()) {
                     continue;
                 }
@@ -146,6 +174,13 @@ public class YogaBookingDomain {
         }
         if (date.isBefore(yogaEnvAccess.dbToday())) {
             throw new ApplicationException("Cannot book a class in the past.", 400);
+        }
+        // The calendar already hides dates outside the paid window; booking one
+        // anyway (stale tab, direct API call) would sell a class the plan no
+        // longer covers.
+        if (env.getWillEndedAtMillis() != null
+                && date.isAfter(yogaEnvAccess.dbDateOf(env.getWillEndedAtMillis()))) {
+            throw new ApplicationException("This class is outside the sale window.", 400);
         }
 
         String mode = requestedMode == null || requestedMode.isBlank() ? null : requestedMode.toUpperCase();

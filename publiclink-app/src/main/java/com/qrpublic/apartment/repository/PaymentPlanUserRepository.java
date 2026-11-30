@@ -122,6 +122,15 @@ public interface PaymentPlanUserRepository extends JpaRepository<PaymentPlanUser
         List<PaymentPlanUser> findByPlanUserCodeInForUpdate(@Param("codes") List<String> planUserCodes);
 
         /**
+         * Locked single-row lookup for the slot release and the selected-plan
+         * consume: both mutate used_count and must not interleave with each
+         * other or with a concurrent creation.
+         */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT ppu FROM PaymentPlanUser ppu WHERE ppu.planUserCode = :code")
+        java.util.Optional<PaymentPlanUser> findByPlanUserCodeForUpdate(@Param("code") String code);
+
+        /**
          * How many times an account has been granted a free (0 fee) plan. There is
          * deliberately no state filter: the free plan is a one-time offer, so a
          * grant counts even if an admin later rejected or deactivated it. Only real

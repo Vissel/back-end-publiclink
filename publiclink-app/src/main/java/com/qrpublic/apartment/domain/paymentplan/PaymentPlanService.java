@@ -294,6 +294,15 @@ public class PaymentPlanService {
     }
 
     /**
+     * Gate about one specific assignment, for the wizards' selected plan.
+     */
+    @Transactional(readOnly = true)
+    public com.qrpublic.apartment.core.model.PlanGateModel evaluateAssignment(String username, String planUserCode,
+            String planGroup) {
+        return corePaymentPlanService.evaluateAssignment(username, planUserCode, planGroup);
+    }
+
+    /**
      * Latest instant the seller has paid for, quota ignored, or {@code null}
      * when no plan reaches the future. This is the ceiling for stretching a
      * sale window that already exists: running an existing link longer spends
@@ -325,6 +334,23 @@ public class PaymentPlanService {
         com.qrpublic.apartment.core.model.PlanGateModel gate = corePaymentPlanService.consumeOne(username, planGroup);
         if (!gate.isAllowed()) {
             log.warn("Refused environment creation for [{}]: {}", username, gate.getReason());
+            throw new ApplicationException(gate.getMessage(), 403);
+        }
+        return gate;
+    }
+
+    /**
+     * Consume from the plan the caller picked on screen; a blank code keeps
+     * the oldest-usable-plan behaviour.
+     */
+    @Transactional
+    public com.qrpublic.apartment.core.model.PlanGateModel consumeQuotaOrThrow(String username, String planGroup,
+            String planUserCode) {
+        com.qrpublic.apartment.core.model.PlanGateModel gate = corePaymentPlanService.consumeOne(username, planGroup,
+                planUserCode);
+        if (!gate.isAllowed()) {
+            log.warn("Refused environment creation for [{}] on plan [{}]: {}", username, planUserCode,
+                    gate.getReason());
             throw new ApplicationException(gate.getMessage(), 403);
         }
         return gate;

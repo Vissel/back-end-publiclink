@@ -13,8 +13,10 @@ import com.qrpublic.apartment.requestmodel.RequestDTO;
 import com.qrpublic.apartment.requestmodel.SaleEnvDTO;
 import com.qrpublic.apartment.requestmodel.SendNotificationRequest;
 import com.qrpublic.apartment.saleenv.SaleEnvironmentService;
+import com.qrpublic.apartment.saleenv.SellerService;
 import com.qrpublic.apartment.saleenv.request.ListEnvironmentRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentTransferRequest;
+import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentWindowRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateProductTitleRequest;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
 import com.qrpublic.apartment.saleenv.response.ListEnvironmentResponse;
@@ -74,6 +76,9 @@ public class AdminController {
 
         @Autowired
         ProductTitleDomain productTitleDomain;
+
+        @Autowired
+        SellerService sellerService;
 
         /**
          * Display environment list for administrator to manage, including the link
@@ -193,6 +198,21 @@ public class AdminController {
                         @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
                 return Mono.fromCallable(() -> ResponseEntity.ok(environmentTransferDomain.updateForAdmin(
                                 request.getRequestUuid(), request.getTransferCode(), adminUsername)))
+                                .subscribeOn(Schedulers.boundedElastic());
+        }
+
+        /**
+         * Admin edit of the sale window (move the closing time, close now, or
+         * extend within the paid plan). Same seller feature, admin side: the
+         * gateway already restricts this namespace to the admin role, so the
+         * service skips the seller-ownership comparison.
+         */
+        @PostMapping("/environment/updateWindow")
+        public Mono<ResponseEntity<SaleEnvDTO>> updateEnvironmentWindow(
+                        @RequestBody UpdateEnvironmentWindowRequest request) {
+                return Mono
+                                .fromCallable(() -> ResponseEntity
+                                                .ok(sellerService.updateEnvironmentWindowForAdmin(request)))
                                 .subscribeOn(Schedulers.boundedElastic());
         }
 

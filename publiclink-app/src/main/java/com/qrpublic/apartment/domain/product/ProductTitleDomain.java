@@ -12,7 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * Renames the product shown in a seller/admin environment list. The operation is
+ * Renames the product shown in a seller/admin environment list. The operation
+ * is
  * intentionally independent of product type, so STANDARD, YOGA_BOOKING and
  * BADMINTON_COURT all use the same title-only API.
  */

@@ -83,10 +83,10 @@ public class RequestServiceImpl implements RequestService {
             // save request, product, img to db
             Request request = new Request();
             request.setSellerName(seller.getUserName());
-//            String adminUserName = null;
-//            // UserUtils.getCurrentUser().getUsername();
-//            User createdBy = userSice.checkUserExist(adminUserName);
-//            request.setCreatedBy(createdBy);erv
+            // String adminUserName = null;
+            // // UserUtils.getCurrentUser().getUsername();
+            // User createdBy = userSice.checkUserExist(adminUserName);
+            // request.setCreatedBy(createdBy);erv
 
             // product infor
             if (sellerDTO.getProductName() != null && !sellerDTO.getProductName().isBlank()) {
@@ -138,6 +138,7 @@ public class RequestServiceImpl implements RequestService {
         // taking care for update cases.
         return requestRepo.save(request);
     }
+
     @Override
     public RequestModel saveRequest(RequestDTO requestDTO, PriceModel priceModel) {
         Request request = new Request();
@@ -150,7 +151,7 @@ public class RequestServiceImpl implements RequestService {
         request.setDescription(requestDTO.getDescription());
         request.setCreatedBy(requestDTO.getCreatedBy());
         request.setAuthenticated(requestDTO.isAuthenticated());
-        
+
         if (requestDTO.getReqUUID() != null) {
             request.setReqUUID(requestDTO.getReqUUID());
         } else {
@@ -163,12 +164,12 @@ public class RequestServiceImpl implements RequestService {
                     .collect(Collectors.toList());
             request.setProducts(products);
         }
-        
+
         Request savedRequest = saveRequest(request);
 
         RequestModel model = new RequestModel();
         model.setRequestUuid(savedRequest.getReqUUID());
-        
+
         UserModel sellerModel = UserModel.builder().build();
         if (savedRequest.getSellerName() != null) {
             sellerModel.setUsername(savedRequest.getSellerName());
@@ -177,7 +178,7 @@ public class RequestServiceImpl implements RequestService {
         model.setCreatedAt(DateUtils.dateToString(savedRequest.getCreatedAt()));
         model.setAuthentication(
                 savedRequest.isAuthenticated() ? AuthenticationEnum.BASIC : AuthenticationEnum.UNAUTHENTICATED);
-        
+
         return model;
     }
 
@@ -220,7 +221,7 @@ public class RequestServiceImpl implements RequestService {
     }
 
     @Override
-    public Mono<CreateRequestIdResponse> generateRequestId(CreateRequestIdRequest request) {
+    public Mono<CreateRequestIdResponse> generateRequestId(CreateRequestIdRequest request, String createdByUsername) {
         return Mono.fromCallable(() -> {
             PubUserRequest sellerReq = request.getSellerRequest();
             SellerDTO sellerDTO = new SellerDTO();
@@ -229,7 +230,8 @@ public class RequestServiceImpl implements RequestService {
             sellerDTO.setName(sellerReq.getName());
             sellerDTO.setPrice(sellerReq.getPrice());
 
-            return convertModelToCreateRequestIdResponse(coreRequestService.generateRequestForSeller(sellerDTO));
+            return convertModelToCreateRequestIdResponse(
+                    coreRequestService.generateRequestForSeller(sellerDTO, createdByUsername));
         });
     }
 

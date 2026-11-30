@@ -37,6 +37,12 @@ public class PlanGateModel {
      * came from. Null when the gate was asked group-agnostically.
      */
     private String planGroup;
+    /**
+     * The assignment the slot came from (or the one the gate was asked about).
+     * Creation stamps it on the environment so the slot can be returned when
+     * the link ends.
+     */
+    private String planUserCode;
     private String activeDate;
     private String endedDate;
     /** absolute plan end; a generated link must never outlive this */

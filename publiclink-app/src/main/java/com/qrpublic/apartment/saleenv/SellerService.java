@@ -31,6 +31,9 @@ public interface SellerService {
      */
     SaleEnvDTO updateEnvironmentWindow(UpdateEnvironmentWindowRequest request, String sellerUsername);
 
+    /** Admin variant of {@link #updateEnvironmentWindow}: no owner comparison. */
+    SaleEnvDTO updateEnvironmentWindowForAdmin(UpdateEnvironmentWindowRequest request);
+
     /**
      * Seller attaches one of their own transfer accounts to the sale page (or
      * detaches it with a blank code). Returns what the page will now show,

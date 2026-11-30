@@ -29,10 +29,14 @@ import reactor.core.publisher.Mono;
  *
  * Access is restricted by the gateway
  * (<code>hasAnyAuthority("Admin", "Badminton_Admin")</code> on
- * <code>/api/v1/user/admin/internal/**</code>) and by InternalOnlyWebFilter, which needs a
- * truthful <code>X-Real-IP</code> from nginx. The extra nginx IP allowlist exists only in the
- * direct-SSL variant (publiclink-deployment: deploy/nginx/share-link.top.conf); in tunnel mode
- * cloudflared connects over loopback, so an address allowlist proves nothing there.
+ * <code>/api/v1/user/admin/internal/**</code>) and by InternalOnlyWebFilter,
+ * which needs a
+ * truthful <code>X-Real-IP</code> from nginx. The extra nginx IP allowlist
+ * exists only in the
+ * direct-SSL variant (publiclink-deployment: deploy/nginx/share-link.top.conf);
+ * in tunnel mode
+ * cloudflared connects over loopback, so an address allowlist proves nothing
+ * there.
  */
 @RestController
 @RequestMapping("/api/v1/user/admin/internal")

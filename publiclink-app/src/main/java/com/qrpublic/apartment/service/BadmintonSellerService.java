@@ -13,6 +13,7 @@ import com.qrpublic.apartment.core.model.BadmintonCourtModel;
 import com.qrpublic.apartment.core.model.BadmintonCourtScheduleModel;
 import com.qrpublic.apartment.domain.badminton.BadmintonBookingDomain;
 import com.qrpublic.apartment.domain.badminton.BadmintonCourtDomain;
+import com.qrpublic.apartment.domain.badminton.BadmintonEnvAccess;
 import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
@@ -37,6 +38,9 @@ public class BadmintonSellerService {
 
     @Autowired
     private BadmintonBookingDomain badmintonBookingDomain;
+
+    @Autowired
+    private BadmintonEnvAccess badmintonEnvAccess;
 
     public Result<List<BadmintonCourtResponse>> courts(BadmintonSellerCourtsRequest request,
             String sellerUsername) {
@@ -187,6 +191,44 @@ public class BadmintonSellerService {
                                 request.getBookingCode(), request.getNote());
                     }
                 });
+    }
+
+    // ─── Admin passthrough ───────────────────────────────────────────────────
+    // The admin console manages any environment, so the caller identity is not
+    // the page owner. Ownership is resolved from the link token itself and the
+    // seller-scoped flows then run exactly as they do for the seller.
+
+    public Result<List<BadmintonCourtResponse>> courtsForAdmin(BadmintonSellerCourtsRequest request) {
+        return courts(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<BadmintonCourtResponse> saveCourtForAdmin(BadmintonCourtSaveRequest request) {
+        return saveCourt(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<Void> deleteCourtForAdmin(BadmintonCourtDeleteRequest request) {
+        return deleteCourt(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<List<BadmintonBookingModel>> bookingsForAdmin(BadmintonSellerBookingsRequest request) {
+        return bookings(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<BadmintonBookingModel> confirmForAdmin(BadmintonBookingCodeRequest request) {
+        return confirm(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    public Result<BadmintonBookingModel> rejectForAdmin(BadmintonSellerRejectRequest request) {
+        return reject(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    private String ownerOf(String token) {
+        // A blank token stays blank: the wrapped flow's own preProcess raises
+        // the 400, so a malformed request never degenerates into a 500 here.
+        if (token == null || token.isBlank()) {
+            return "";
+        }
+        return badmintonEnvAccess.resolveForRead(token).getSellerUsername();
     }
 
     private BadmintonCourtResponse toResponse(BadmintonCourtModel model) {

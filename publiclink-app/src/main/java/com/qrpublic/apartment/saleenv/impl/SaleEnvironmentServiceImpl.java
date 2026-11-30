@@ -168,17 +168,14 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         // Read-only gate first: it reports the plan window and its deadline
         // without writing anything, so a validation failure in this request
         // cannot leave the seller with one environment less and nothing to show
-        // for it. The gate is asked for the purpose group this product type
-        // belongs to, so a booking link can never be paid for by a product plan
-        // and the other way round.
+        // for it. The gate is no longer asked per purpose group: any running
+        // plan can pay for any kind of link, product or booking alike.
         final String sellerUsername = requestObject.getSellerRequest().getUsername();
-        final String planGroup = com.qrpublic.apartment.model.PlanGroup
-                .fromProductType(requestObject.getProductRequest() == null
-                        ? null
-                        : requestObject.getProductRequest().getProductType())
-                .name();
-        final com.qrpublic.apartment.core.model.PlanGateModel planPreview = paymentPlanService
-                .evaluate(sellerUsername, planGroup);
+        final com.qrpublic.apartment.core.model.PlanGateModel planPreview = requestObject.getPlanUserCode() == null
+                || requestObject.getPlanUserCode().isBlank()
+                        ? paymentPlanService.evaluate(sellerUsername, null)
+                        : paymentPlanService.evaluateAssignment(sellerUsername,
+                                requestObject.getPlanUserCode().trim(), null);
         if (!planPreview.isAllowed()) {
             log.warn("Refused environment creation for [{}]: {}", sellerUsername, planPreview.getReason());
             throw new com.qrpublic.apartment.exception.ApplicationException(planPreview.getMessage(), 403);
@@ -188,8 +185,10 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         // validation: nothing has been written yet at this point.
         final SaleWindow window = resolveWindow(requestObject, planPreview.getDeadline());
 
-        // Quota is only consumed once the window is known to be acceptable.
-        paymentPlanService.consumeQuotaOrThrow(sellerUsername, planGroup);
+        // Quota is only consumed once the window is known to be acceptable,
+        // and from the plan the caller picked on screen when one was picked.
+        final com.qrpublic.apartment.core.model.PlanGateModel consumed = paymentPlanService
+                .consumeQuotaOrThrow(sellerUsername, null, requestObject.getPlanUserCode());
 
         if (requestObject.getProductRequest() != null) {
             log.info("Step 2: Validating business rules");
@@ -209,6 +208,10 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         env.setWillStartedAt(new java.sql.Timestamp(window.start().getTime()));
         env.setWillEndedAt(new java.sql.Timestamp(window.end().getTime()));
         env.setState(true);
+        // The slot this link holds is returned to exactly this assignment when
+        // the link ends; without the stamp a closed link would keep its slot
+        // for the rest of the paid window.
+        env.setPlanUserCode(consumed.getPlanUserCode());
         return repo.save(env);
     }
 

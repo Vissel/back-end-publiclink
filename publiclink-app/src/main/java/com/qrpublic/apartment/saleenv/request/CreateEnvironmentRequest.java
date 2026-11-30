@@ -25,4 +25,11 @@ public class CreateEnvironmentRequest {
      * now + price.durationHours. Never accepted past the paid plan end.
      */
     private Long endAt;
+
+    /**
+     * Optional plan_user_code: the plan the caller picked on screen pays for
+     * this link. Blank keeps the oldest-usable-plan behaviour for callers that
+     * never show a plan list.
+     */
+    private String planUserCode;
 }

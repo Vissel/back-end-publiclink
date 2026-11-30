@@ -49,7 +49,8 @@ public class CoreTimezoneService {
     }
 
     /**
-     * Returns the number of milliseconds from now to end of the current day (midnight)
+     * Returns the number of milliseconds from now to end of the current day
+     * (midnight)
      * in the database timezone.
      */
     public long nowToEndOfDateMili() {

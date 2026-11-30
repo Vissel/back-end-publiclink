@@ -22,20 +22,44 @@ public class CoreUserService {
     UserRepository userRepo;
 
     /**
-     * Find seller by username and link, if not found, find by username only
+     * Resolve the local business row of a seller.
      *
-     * @param sellerDTO
-     * @return
+     * <p>
+     * The username is the identity, so it is matched against {@code user_name}
+     * exactly. Display name and profile link are only a fallback for the legacy
+     * invite form, which may identify a seller without a username, and they are
+     * matched against their own columns.
+     *
+     * <p>
+     * This used to pass the username into the {@code name} parameter of
+     * {@code findByNameAndLink}, so any account whose <em>display name</em>
+     * equalled
+     * the submitted username (and whose link matched) was returned instead. Because
+     * the generate forms always send {@code link: ""}, and rows exist whose name is
+     * another account's username with an empty link, a seller's product was
+     * attached
+     * to an unrelated account - sometimes a BUYER - registration of that seller
+     * failed with "User already exists", and getUserInfo answered with the other
+     * account's name and link.
+     *
+     * @param sellerDTO carries the username, and for the legacy form the display
+     *                  name and profile link
+     * @return the matching local row, or null when there is none
      */
     @Transactional
     public User findSeller(SellerDTO sellerDTO) {
-        // Find with username and link
-        Optional<User> user = userRepo.findByNameAndLink(sellerDTO.getUsername(), sellerDTO.getLink());
-        if (!user.isPresent()) {
-            // TODO: will be refactor. find with username
-            user = userRepo.findByUserName(sellerDTO.getUsername());
+        String username = sellerDTO.getUsername();
+        if (username != null && !username.isBlank()) {
+            return userRepo.findByUserName(username.trim()).orElse(null);
         }
-        return user.orElse(null);
+        // No username to match on: only the legacy name + link identification is
+        // left. A blank name would turn into "name IS NULL" and match unrelated
+        // rows, so without one there is nothing to resolve.
+        String name = sellerDTO.getName();
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        return userRepo.findByNameAndLink(name.trim(), sellerDTO.getLink()).orElse(null);
     }
 
     @Transactional

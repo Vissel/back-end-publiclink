@@ -10,6 +10,8 @@ import com.qrpublic.apartment.core.service.CoreYogaBookingService;
 import com.qrpublic.apartment.core.service.CoreYogaClassService;
 import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.service.AccountPasswordStatusService;
+import com.qrpublic.apartment.service.CallerRoleService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -20,9 +22,11 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,8 +58,20 @@ class YogaBookingDomainSaleWindowTest {
     private CoreNotificationService coreNotificationService;
     @Mock
     private AccountPasswordStatusService accountPasswordStatusService;
+    @Mock
+    private CallerRoleService callerRoleService;
     @InjectMocks
     private YogaBookingDomain domain;
+
+    /**
+     * The seller-vs-buyer view is decided by the role service: ownership for
+     * these tests, since none of them is about an admin caller.
+     */
+    @BeforeEach
+    void ownerCountsAsTheSeller() {
+        lenient().when(callerRoleService.isOwnerOrAdmin(any(), any()))
+                .thenAnswer(call -> Objects.equals(call.getArgument(0), call.getArgument(1)));
+    }
 
     private YogaEnvModel environment() {
         return YogaEnvModel.builder()

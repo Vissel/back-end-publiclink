@@ -8,6 +8,7 @@ import com.qrpublic.apartment.exception.ResourceNotFoundException;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
 import com.qrpublic.apartment.repository.TransferInfoRepository;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
+import com.qrpublic.apartment.service.CallerRoleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -35,8 +36,12 @@ public class EnvironmentTransferDomain {
     @Autowired
     private CoreTransferInfoService coreTransferInfoService;
 
+    @Autowired
+    private CallerRoleService callerRoleService;
+
     /**
-     * Seller side: the caller must own the environment.
+     * Seller side: the caller must own the environment, or be an admin acting
+     * for its seller. The account itself still has to be the caller's own.
      */
     @Transactional
     public EnvTransferInfoDTO updateForSeller(String requestUuid, String transferCode, String sellerUsername) {
@@ -45,7 +50,7 @@ public class EnvironmentTransferDomain {
         }
         SaleEnvironment env = findEnvironment(requestUuid);
         String owner = env.getRequest() != null ? env.getRequest().getSellerName() : null;
-        if (!sellerUsername.trim().equals(owner)) {
+        if (!callerRoleService.isOwnerOrAdmin(sellerUsername, owner)) {
             throw new ApplicationException("This environment belongs to another seller.", 403);
         }
         return apply(env, transferCode, sellerUsername.trim());

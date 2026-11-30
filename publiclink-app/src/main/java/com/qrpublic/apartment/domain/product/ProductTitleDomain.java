@@ -5,6 +5,7 @@ import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.exception.ResourceNotFoundException;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
+import com.qrpublic.apartment.service.CallerRoleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -26,7 +27,13 @@ public class ProductTitleDomain {
     @Autowired
     private ProductRepository productRepository;
 
-    /** Seller call: the JWT identity must own the product's request. */
+    @Autowired
+    private CallerRoleService callerRoleService;
+
+    /**
+     * Seller call: the JWT identity must own the product's request, or be an admin
+     * acting for them.
+     */
     @Transactional
     public ProductTitleResponse updateForSeller(Long productId, String title, String sellerUsername) {
         if (!StringUtils.hasText(sellerUsername)) {
@@ -34,7 +41,7 @@ public class ProductTitleDomain {
         }
         Product product = findProduct(productId);
         String owner = product.getRequest() != null ? product.getRequest().getSellerName() : null;
-        if (!sellerUsername.trim().equals(owner)) {
+        if (!callerRoleService.isOwnerOrAdmin(sellerUsername, owner)) {
             throw new ApplicationException("This product belongs to another seller.", 403);
         }
         return apply(product, title, sellerUsername.trim());

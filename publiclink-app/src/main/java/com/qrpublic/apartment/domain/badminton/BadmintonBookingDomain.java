@@ -13,6 +13,7 @@ import com.qrpublic.apartment.core.service.CoreNotificationService;
 import com.qrpublic.apartment.core.service.CoreUserService;
 import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.integration.ChatMessageClient;
+import com.qrpublic.apartment.service.CallerRoleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -46,6 +47,9 @@ public class BadmintonBookingDomain {
 
     @Autowired
     private ChatMessageClient chatMessageClient;
+
+    @Autowired
+    private CallerRoleService callerRoleService;
 
     @Transactional(readOnly = true)
     public BadmintonGridResponse grid(String token, LocalDate date, String callerUsername) {
@@ -277,9 +281,11 @@ public class BadmintonBookingDomain {
         return callerUsername;
     }
 
+    /**
+     * Seller side of the grid: the page owner, or an admin acting for them.
+     */
     private boolean isSeller(YogaEnvModel env, String callerUsername) {
-        return callerUsername != null && !callerUsername.isBlank()
-                && callerUsername.equals(env.getSellerUsername());
+        return callerRoleService.isOwnerOrAdmin(callerUsername, env.getSellerUsername());
     }
 
     private boolean overlaps(BadmintonBookingModel booking, BadmintonFrameModel frame) {

@@ -46,6 +46,8 @@ class YogaServiceBuyerPlanTest {
     private CoreUserService coreUserService;
     @Mock
     private CoreSellerPaymentPlanService coreSellerPaymentPlanService;
+    @Mock
+    private CallerRoleService callerRoleService;
     @InjectMocks
     private YogaService service;
 
@@ -99,6 +101,7 @@ class YogaServiceBuyerPlanTest {
         when(yogaBookingDomain.calendar("token", LocalDate.of(2026, 11, 28), "seller01"))
                 .thenReturn(List.of());
         when(yogaEnvAccess.resolveForRead("token")).thenReturn(environment());
+        when(callerRoleService.isOwnerOrAdmin("seller01", "seller01")).thenReturn(true);
 
         Result<YogaOccurrencesResponse> result = service.calendar(request, "seller01");
 

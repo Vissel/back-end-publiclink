@@ -13,6 +13,7 @@ import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
 import com.qrpublic.apartment.requestmodel.ProductPictureRequest;
 import com.qrpublic.apartment.requestmodel.UpdateProductRequest;
+import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
 import jakarta.persistence.EntityManager;
@@ -75,6 +76,8 @@ class SaleSpaceServiceImplTest {
     private SecurityCheckClient securityCheckClient;
     @MockitoBean
     private EnvironmentTransferDomain environmentTransferDomain;
+    @MockitoBean
+    private CallerRoleService callerRoleService;
 
     private Product product;
     private Picture oldPicture;

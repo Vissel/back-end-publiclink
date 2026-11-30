@@ -21,12 +21,12 @@ import com.qrpublic.apartment.requestmodel.ProductPictureRequest;
 import com.qrpublic.apartment.requestmodel.UpdateProductRequest;
 import com.qrpublic.apartment.saleenv.SaleSpaceService;
 import com.qrpublic.apartment.saleenv.response.GetSaleSpaceResponse;
+import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,6 +65,9 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
 
     @Autowired
     EnvironmentTransferDomain environmentTransferDomain;
+
+    @Autowired
+    CallerRoleService callerRoleService;
 
     @Override
     public Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers) {
@@ -119,7 +122,10 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                     Map<String, Object> headers) {
                 if (userModel != null) {
                     final String sellerName = userModel.getUsername();
-                    if (StringUtils.isNotBlank(sellerName) && sellerName.equals(loggedInUsername)) {
+                    // The owner, or an admin reviewing the page: both get the
+                    // seller view - the same data and the same actions - and
+                    // the presented token still has to validate.
+                    if (callerRoleService.isOwnerOrAdmin(loggedInUsername, sellerName)) {
                         String authHeader = getHeader(headers, HeaderConstant.AUTHORIZATION);
                         if (authHeader != null && authHeader.startsWith(HeaderConstant.BEARER_PREFIX)) {
                             String authToken = authHeader.substring(HeaderConstant.BEARER_PREFIX.length());

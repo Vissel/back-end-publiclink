@@ -11,6 +11,7 @@ import com.qrpublic.apartment.core.service.CoreYogaBookingService;
 import com.qrpublic.apartment.core.service.CoreYogaClassService;
 import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.service.AccountPasswordStatusService;
+import com.qrpublic.apartment.service.CallerRoleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -52,15 +53,19 @@ public class YogaBookingDomain {
     @Autowired
     private AccountPasswordStatusService accountPasswordStatusService;
 
+    @Autowired
+    private CallerRoleService callerRoleService;
+
     /**
      * Weekly grid for the calendar screen. weekStart must be a Monday.
      * callerUsername is the gateway-forwarded identity (may be blank); the
-     * seller-vs-buyer view is derived from env ownership here.
+     * seller-vs-buyer view is derived from env ownership here, and an admin
+     * caller counts as the seller of any page.
      */
     @Transactional(readOnly = true)
     public List<YogaOccurrenceModel> calendar(String token, LocalDate weekStart, String callerUsername) {
         YogaEnvModel env = yogaEnvAccess.resolveForRead(token);
-        boolean callerIsSeller = env.getSellerUsername() != null && env.getSellerUsername().equals(callerUsername);
+        boolean callerIsSeller = callerRoleService.isOwnerOrAdmin(callerUsername, env.getSellerUsername());
         return assembleOccurrences(env, weekStart, weekStart.plusDays(6), callerUsername, callerIsSeller);
     }
 
@@ -78,7 +83,7 @@ public class YogaBookingDomain {
             throw new ApplicationException("The range may not exceed 92 days.", 400);
         }
         YogaEnvModel env = yogaEnvAccess.resolveForRead(token);
-        boolean callerIsSeller = env.getSellerUsername() != null && env.getSellerUsername().equals(callerUsername);
+        boolean callerIsSeller = callerRoleService.isOwnerOrAdmin(callerUsername, env.getSellerUsername());
         return assembleOccurrences(env, from, to, callerUsername, callerIsSeller);
     }
 

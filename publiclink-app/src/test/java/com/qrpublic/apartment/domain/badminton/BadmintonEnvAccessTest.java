@@ -5,6 +5,7 @@ import com.qrpublic.apartment.core.model.YogaEnvModel;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.core.service.CoreYogaEnvironmentService;
 import com.qrpublic.apartment.exception.ApplicationException;
+import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +25,8 @@ class BadmintonEnvAccessTest {
     private CoreYogaEnvironmentService coreYogaEnvironmentService;
     @Mock
     private CoreTimezoneService coreTimezoneService;
+    @Mock
+    private CallerRoleService callerRoleService;
     @InjectMocks
     private BadmintonEnvAccess access;
 
@@ -40,8 +43,17 @@ class BadmintonEnvAccessTest {
     @Test
     void acceptsOwningSeller() {
         stubBadmintonEnvironment();
+        when(callerRoleService.isOwnerOrAdmin("seller", "seller")).thenReturn(true);
 
         assertThat(access.resolveForSeller("token", "seller").getEnvId()).isEqualTo("env-1");
+    }
+
+    @Test
+    void acceptsAdminActingForTheOwner() {
+        stubBadmintonEnvironment();
+        when(callerRoleService.isOwnerOrAdmin("admin01", "seller")).thenReturn(true);
+
+        assertThat(access.resolveForSeller("token", "admin01").getEnvId()).isEqualTo("env-1");
     }
 
     private void stubBadmintonEnvironment() {

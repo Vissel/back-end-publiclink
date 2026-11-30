@@ -6,6 +6,8 @@ import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.exception.ResourceNotFoundException;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
+import com.qrpublic.apartment.service.CallerRoleService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,11 +16,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Objects;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -33,8 +37,20 @@ class ProductTitleDomainTest {
 
     @Mock
     private ProductRepository productRepository;
+    @Mock
+    private CallerRoleService callerRoleService;
     @InjectMocks
     private ProductTitleDomain domain;
+
+    /**
+     * The seller route asks the role service whether the caller may act for the
+     * owner; these tests are about owners, so equality is the answer.
+     */
+    @BeforeEach
+    void ownerCountsAsTheSeller() {
+        lenient().when(callerRoleService.isOwnerOrAdmin(any(), any()))
+                .thenAnswer(call -> Objects.equals(call.getArgument(0), call.getArgument(1)));
+    }
 
     private Product product(String owner, String type) {
         Request request = new Request();
@@ -114,6 +130,18 @@ class ProductTitleDomainTest {
         assertThatThrownBy(() -> domain.updateForAdmin(7L, "Title", "admin01"))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .extracting("errorCode").isEqualTo(404);
+    }
+
+    @Test
+    void adminCallerMayUseTheSellerRouteForAnyOwner() {
+        Product product = product("seller02", "YOGA_BOOKING");
+        when(productRepository.findById(7L)).thenReturn(Optional.of(product));
+        when(callerRoleService.isOwnerOrAdmin("admin01", "seller02")).thenReturn(true);
+
+        ProductTitleResponse result = domain.updateForSeller(7L, "Admin title", "admin01");
+
+        assertThat(result.getProductName()).isEqualTo("Admin title");
+        verify(productRepository).save(product);
     }
 
     @Test

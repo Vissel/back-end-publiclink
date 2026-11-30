@@ -5,6 +5,7 @@ import com.qrpublic.apartment.core.model.YogaEnvModel;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.core.service.CoreYogaEnvironmentService;
 import com.qrpublic.apartment.exception.ApplicationException;
+import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +28,9 @@ public class BadmintonEnvAccess {
 
     @Autowired
     private CoreTimezoneService coreTimezoneService;
+
+    @Autowired
+    private CallerRoleService callerRoleService;
 
     /** Reading the grid tolerates link expiry, matching the yoga read rule. */
     public YogaEnvModel resolveForRead(String token) {
@@ -51,10 +55,12 @@ public class BadmintonEnvAccess {
         return env;
     }
 
+    /**
+     * Seller management access: the owner, or an admin acting for them.
+     */
     public YogaEnvModel resolveForSeller(String token, String sellerUsername) {
         YogaEnvModel env = resolveForRead(token);
-        if (sellerUsername == null || sellerUsername.isBlank()
-                || !sellerUsername.equals(env.getSellerUsername())) {
+        if (!callerRoleService.isOwnerOrAdmin(sellerUsername, env.getSellerUsername())) {
             throw new ApplicationException("This badminton page belongs to another seller.", 403);
         }
         return env;

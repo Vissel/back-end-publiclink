@@ -46,6 +46,9 @@ public class YogaService {
     private YogaEnvAccess yogaEnvAccess;
 
     @Autowired
+    private CallerRoleService callerRoleService;
+
+    @Autowired
     private PasswordSetupDomain passwordSetupDomain;
 
     @Autowired
@@ -234,10 +237,15 @@ public class YogaService {
         });
     }
 
+    /**
+     * The seller view of the calendar: the owner, or an admin acting for them.
+     * Both get the seller-side occurrences and actions, so an admin reviewing a
+     * page sees exactly what its seller sees.
+     */
     private boolean isSeller(String token, String callerUsername) {
         try {
-            return callerUsername != null && !callerUsername.isBlank()
-                    && callerUsername.equals(yogaEnvAccess.resolveForRead(token).getSellerUsername());
+            return callerRoleService.isOwnerOrAdmin(callerUsername,
+                    yogaEnvAccess.resolveForRead(token).getSellerUsername());
         } catch (Exception e) {
             return false;
         }

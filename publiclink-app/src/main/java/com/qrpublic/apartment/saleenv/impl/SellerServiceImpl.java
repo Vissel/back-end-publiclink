@@ -27,6 +27,7 @@ import com.qrpublic.apartment.saleenv.request.UpdateProductTitleRequest;
 import com.qrpublic.apartment.saleenv.response.EnvTransferInfoDTO;
 import com.qrpublic.apartment.saleenv.response.ListSellerRequestResponse;
 import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
+import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
@@ -90,6 +91,9 @@ public class SellerServiceImpl implements SellerService {
 
     @Autowired
     private ProductTitleDomain productTitleDomain;
+
+    @Autowired
+    private CallerRoleService callerRoleService;
 
     @Override
     public Result<ListSellerRequestResponse> listRequestEnvironment(
@@ -219,7 +223,9 @@ public class SellerServiceImpl implements SellerService {
 
         final SaleEnvironment env = findEnvironment(request.getRequestUuid());
         final String owner = env.getRequest() != null ? env.getRequest().getSellerName() : null;
-        if (!sellerUsername.trim().equals(owner)) {
+        // The owner, or an admin moving the window on the seller's behalf: the
+        // paid-plan ceiling below still binds the owner, never the caller.
+        if (!callerRoleService.isOwnerOrAdmin(sellerUsername, owner)) {
             throw new ApplicationException("This environment belongs to another seller.", 403);
         }
         return applyWindowUpdate(env, request.getEndAt(), owner, sellerUsername);

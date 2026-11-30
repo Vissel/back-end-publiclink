@@ -5,6 +5,7 @@ import com.qrpublic.apartment.core.model.YogaEnvModel;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.core.service.CoreYogaEnvironmentService;
 import com.qrpublic.apartment.exception.ApplicationException;
+import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,9 @@ public class YogaEnvAccess {
     @Autowired
     private CoreTimezoneService coreTimezoneService;
 
+    @Autowired
+    private CallerRoleService callerRoleService;
+
     /** Read access: signature-valid token only, expiry tolerated on purpose. */
     public YogaEnvModel resolveForRead(String token) {
         if (token == null || token.isBlank() || !linkService.validateLinkButNotExpiredValidation(token)) {
@@ -60,11 +64,12 @@ public class YogaEnvAccess {
         return env;
     }
 
-    /** Seller management access: caller must own the environment. */
+    /**
+     * Seller management access: the owner, or an admin acting for them.
+     */
     public YogaEnvModel resolveForSeller(String token, String sellerUsername) {
         YogaEnvModel env = resolveForRead(token);
-        if (sellerUsername == null || sellerUsername.isBlank()
-                || !sellerUsername.equals(env.getSellerUsername())) {
+        if (!callerRoleService.isOwnerOrAdmin(sellerUsername, env.getSellerUsername())) {
             throw new ApplicationException("This yoga page belongs to another seller.", 403);
         }
         return env;

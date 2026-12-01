@@ -1,8 +1,11 @@
 package com.qrpublic.apartment.saleenv.impl;
 
+import com.qrpublic.apartment.core.service.CoreProductService;
 import com.qrpublic.apartment.core.service.CoreRequestService;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.core.service.CoreUserService;
+import com.qrpublic.apartment.core.model.PictureModel;
+import com.qrpublic.apartment.core.model.ProductModel;
 import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.entity.Picture;
 import com.qrpublic.apartment.entity.Product;
@@ -11,6 +14,8 @@ import com.qrpublic.apartment.entity.Request;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
+import com.qrpublic.apartment.requestmodel.PictureDTO;
+import com.qrpublic.apartment.requestmodel.ProductDTO;
 import com.qrpublic.apartment.requestmodel.ProductPictureRequest;
 import com.qrpublic.apartment.requestmodel.UpdateProductRequest;
 import com.qrpublic.apartment.service.CallerRoleService;
@@ -25,12 +30,15 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 @ActiveProfiles("test")
@@ -48,11 +56,17 @@ import static org.mockito.Mockito.when;
         "spring.jpa.properties.hibernate.globally_quoted_identifiers=true"
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import(SaleSpaceServiceImpl.class)
+@Import({ SaleSpaceServiceImpl.class, CoreProductService.class })
 class SaleSpaceServiceImplTest {
+
+    private static final String IMAGE_DATA = "data:image/png;base64,aW1hZ2U=";
+    private static final String VIDEO_DATA = "data:video/mp4;base64,dmlkZW8=";
 
     @Autowired
     private SaleSpaceServiceImpl saleSpaceService;
+
+    @Autowired
+    private CoreProductService coreProductService;
 
     @Autowired
     private ProductRepository productRepository;
@@ -81,12 +95,13 @@ class SaleSpaceServiceImplTest {
 
     private Product product;
     private Picture oldPicture;
+    private Request request;
 
     @BeforeEach
     void setUp() {
         when(linkService.validateLink("valid-token")).thenReturn(true);
 
-        Request request = new Request();
+        request = new Request();
         request.setReqUUID(UUID.randomUUID().toString());
         request.setSellerName("seller");
         entityManager.persist(request);
@@ -101,7 +116,7 @@ class SaleSpaceServiceImplTest {
 
         oldPicture = new Picture();
         oldPicture.setTitle("old-image");
-        oldPicture.setData("data:image/png;base64,old");
+        oldPicture.setData(IMAGE_DATA);
         product.getListPicProMap().add(new ProductPictureMap(product, oldPicture));
         entityManager.persist(product);
         entityManager.flush();
@@ -117,18 +132,20 @@ class SaleSpaceServiceImplTest {
 
         Product updated = productRepository.findByIdWithPicMaps(product.getProductId()).orElseThrow();
         assertThat(updated.getProductName()).isEqualTo("Updated name");
+        assertThat(updated.getDescription()).isEqualTo("Updated description");
         assertThat(updated.getAmount()).isEqualTo(8);
         assertThat(updated.getPrice()).isEqualTo(250.0);
         assertThat(updated.getUnit()).isEqualTo("cái");
         assertThat(updated.getListPicProMap()).hasSize(1);
         assertThat(updated.getListPicProMap().getFirst().getPicture().getPicId())
                 .isEqualTo(oldPicture.getPicId());
+        assertThat(updated.getListPicProMap().getFirst().getPicture().getMediaType()).isEqualTo("IMAGE");
     }
 
     @Test
     void updateProductReplacesPicturesWithoutDereferencingManagedCollection() {
         UpdateProductRequest request = updateRequest(List.of(
-                new ProductPictureRequest("product-image", "data:image/png;base64,new")));
+                new ProductPictureRequest("product-image", IMAGE_DATA)));
 
         assertThat(saleSpaceService.updateProduct(request)).isTrue();
         entityManager.flush();
@@ -138,8 +155,41 @@ class SaleSpaceServiceImplTest {
         assertThat(updated.getListPicProMap()).hasSize(1);
         Picture replacement = updated.getListPicProMap().getFirst().getPicture();
         assertThat(replacement.getPicId()).isNotEqualTo(oldPicture.getPicId());
-        assertThat(replacement.getData()).isEqualTo("data:image/png;base64,new");
+        assertThat(replacement.getData()).isEqualTo(IMAGE_DATA);
+        assertThat(replacement.getMediaType()).isEqualTo("IMAGE");
         assertThat(entityManager.find(Picture.class, oldPicture.getPicId())).isNull();
+    }
+
+    @Test
+    void updateProductPersistsDescriptionAndVideoMetadataInReadResponse() {
+        UpdateProductRequest request = updateRequest(List.of(
+                new ProductPictureRequest("product-image", IMAGE_DATA, "IMAGE"),
+                new ProductPictureRequest("product-video", VIDEO_DATA, "VIDEO")));
+
+        assertThat(saleSpaceService.updateProduct(request)).isTrue();
+        entityManager.flush();
+        entityManager.clear();
+
+        Product updated = productRepository.findByIdWithPicMaps(product.getProductId()).orElseThrow();
+        @SuppressWarnings("unchecked")
+        List<ProductDTO> response = (List<ProductDTO>) ReflectionTestUtils
+                .invokeMethod(saleSpaceService, "toProductDTOs", List.of(updated));
+        assertThat(response).hasSize(1);
+        assertThat(response.getFirst().getDescription()).isEqualTo("Updated description");
+        assertThat(response.getFirst().getListPicProMap())
+                .extracting(PictureDTO::getMediaType).containsExactly("IMAGE", "VIDEO");
+    }
+
+    @Test
+    void updateProductRejectsTwoVideosBeforeMutatingManagedCollection() {
+        UpdateProductRequest request = updateRequest(List.of(
+                new ProductPictureRequest("one", VIDEO_DATA, "VIDEO"),
+                new ProductPictureRequest("two", VIDEO_DATA, "VIDEO")));
+
+        assertThatThrownBy(() -> saleSpaceService.updateProduct(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("at most 1 video");
+        assertThat(product.getListPicProMap()).hasSize(1);
     }
 
     @Test
@@ -155,11 +205,67 @@ class SaleSpaceServiceImplTest {
         assertThat(entityManager.find(Picture.class, oldPicture.getPicId())).isNull();
     }
 
+    @Test
+    void updateProductSetsTheSellableTotalWithoutTreatingAmountAsStock() {
+        UpdateProductRequest request = updateRequest(null);
+        request.setTotalAmount(15);
+
+        assertThat(saleSpaceService.updateProduct(request)).isTrue();
+        entityManager.flush();
+        entityManager.clear();
+
+        Product updated = productRepository.findByIdWithPicMaps(product.getProductId()).orElseThrow();
+        assertThat(updated.getTotal_amount()).isEqualTo(15);
+        assertThat(updated.getAmount()).isEqualTo(8);
+    }
+
+    @Test
+    void createProductPersistsDescriptionAndInfersVideoMetadata() {
+        PictureModel image = new PictureModel();
+        image.setData(IMAGE_DATA);
+        PictureModel video = new PictureModel();
+        video.setData(VIDEO_DATA);
+        ProductModel model = new ProductModel();
+        model.setProductName("Created");
+        model.setDescription("Created description");
+        model.setQuantity(3);
+        model.setPrice(50.0);
+        model.setProductType("STANDARD");
+        model.setPictureModels(List.of(image, video));
+
+        Product created = coreProductService.createProductProdImage(request.getReqId(), model);
+        entityManager.flush();
+        entityManager.clear();
+
+        Product reloaded = productRepository.findByIdWithPicMaps(created.getProductId()).orElseThrow();
+        assertThat(reloaded.getDescription()).isEqualTo("Created description");
+        assertThat(reloaded.getProductType()).isEqualTo("STANDARD");
+        assertThat(reloaded.getListPicProMap()).extracting(map -> map.getPicture().getMediaType())
+                .containsExactly("IMAGE", "VIDEO");
+    }
+
+    @Test
+    void createProductRejectsOversizeDecodedImageBytes() {
+        String oversized = "data:image/png;base64," + Base64.getEncoder()
+                .encodeToString(new byte[1_500_001]);
+        PictureModel image = new PictureModel();
+        image.setData(oversized);
+        ProductModel model = new ProductModel();
+        model.setProductName("Too large");
+        model.setPictureModels(List.of(image));
+
+        assertThatThrownBy(() -> coreProductService.createProductProdImage(request.getReqId(), model))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("1.5 MB image");
+        assertThat(productRepository.count()).isEqualTo(1);
+    }
+
     private UpdateProductRequest updateRequest(List<ProductPictureRequest> pictures) {
         UpdateProductRequest request = new UpdateProductRequest();
         request.setToken("valid-token");
         request.setProductId(product.getProductId());
         request.setProductName("Updated name");
+        request.setDescription("Updated description");
         request.setAmount(8);
         request.setPrice(250.0);
         request.setUnit("cái");

@@ -15,14 +15,12 @@ import com.qrpublic.apartment.requestmodel.SaleEnvDTO;
 import com.qrpublic.apartment.saleenv.SaleEnvironmentService;
 import com.qrpublic.apartment.saleenv.SaleSpaceService;
 import com.qrpublic.apartment.saleenv.request.AddOrderRequest;
-import com.qrpublic.apartment.saleenv.response.AddOrderResponse;
 import com.qrpublic.apartment.saleenv.response.GetSaleSpaceResponse;
 import com.qrpublic.apartment.saleenv.response.LinkRedirectResponse;
 import com.qrpublic.apartment.saleenv.response.SaleUrlResponse;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.service.RedirectionService;
 import com.qrpublic.apartment.template.ResponseEntityConvertor;
-import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.user.PubUserService;
 import com.qrpublic.apartment.user.request.SellerRegisterRequest;
 import com.qrpublic.apartment.user.request.SelfRegisterRequest;
@@ -130,9 +128,19 @@ public class PageController {
     }
 
     @PostMapping("/order")
-    public Mono<Result<AddOrderResponse>> addOrder(@RequestBody AddOrderRequest request) {
+    public Mono<ResponseEntity<Object>> addOrder(@RequestBody AddOrderRequest request) {
         return Mono.fromCallable(() -> orderService.addOrder(request))
-                .subscribeOn(Schedulers.boundedElastic());
+                .subscribeOn(Schedulers.boundedElastic())
+                .map(result -> {
+                    if (result.isSuccess()) {
+                        return ResponseEntity.ok(result.getData());
+                    }
+                    // A failed Result still carried HTTP 200 and the buyer saw
+                    // success while no order existed; surface the refusal as a
+                    // real status with the message the service recorded.
+                    return ResponseEntity.status(result.getErrorCode())
+                            .body(result.getErrorMessage());
+                });
     }
 
     /**

@@ -6,6 +6,7 @@ import com.qrpublic.apartment.entity.Picture;
 import com.qrpublic.apartment.entity.Product;
 import com.qrpublic.apartment.entity.ProductPictureMap;
 import com.qrpublic.apartment.entity.Request;
+import com.qrpublic.apartment.product.ProductMediaValidator;
 import com.qrpublic.apartment.product.request.CreateProductRequest;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.repository.RequestRepository;
@@ -47,102 +48,48 @@ public class CoreProductService {
     }
 
     /**
-     * Persist a Product entity with its associated images.
+     * Persist a Product entity with its associated media.
      * Cascade rules handle saving ProductPictureMap and Picture entities.
      */
     public Product saveProduct(CreateProductRequest productRequest, Request requestEntity) {
         Product product = new Product();
         product.setProductName(productRequest.getName());
+        product.setDescription(productRequest.getDescription());
         product.setAmount(productRequest.getQuantity());
         product.setPrice(productRequest.getPrice());
         product.setRequest(requestEntity);
-
-        List<String> imageDataList = productRequest.getImageDataList();
-        if (imageDataList != null && !imageDataList.isEmpty()) {
-            List<ProductPictureMap> picMapList = new ArrayList<>();
-            for (String imageData : imageDataList) {
-                if (imageData != null && !imageData.isBlank()) {
-                    Picture picture = new Picture();
-                    picture.setTitle("product-image");
-                    picture.setData(imageData);
-                    ProductPictureMap picMap = new ProductPictureMap(product, picture);
-                    picMapList.add(picMap);
-                }
-            }
-            product.setListPicProMap(picMapList);
-        }
+        product.setListPicProMap(buildPictureMaps(product, productRequest.getImageDataList(), null));
 
         productRepository.save(product);
-        log.info("Saved product '{}' with {} image(s) for request: {}",
-                product.getProductName(),
-                imageDataList != null ? imageDataList.size() : 0,
-                requestEntity.getReqUUID());
-
+        log.info("Saved product '{}' with {} attachment(s) for request: {}",
+                product.getProductName(), product.getListPicProMap().size(), requestEntity.getReqUUID());
         return product;
     }
 
     /**
-     * Create a product with images for a given request.
-     * <p>
-     * Banking System Best Practices:
-     * 1. Retrieve the request entity with pessimistic locking
-     * 2. Validate business rules
-     * 3. Create product with proper transaction management
-     * 4. Handle relationships correctly using cascading
-     *
-     * @param requestId The UUID of the request
-     * @return The created Product entity
+     * Create a product with media for a given request.
+     * The pessimistic request lock and transaction keep validation and persistence
+     * atomic.
      */
     @Transactional
     public Product createProductProdImage(long requestId, ProductModel productModel) {
-        // STEP 1: Retrieve the request entity
-        log.info("Step 1: Retrieving request entity for request ID: {}", requestId);
         Optional<Request> requestOpt = requestRepository.findByIdForUpdate(requestId);
         if (requestOpt.isEmpty()) {
-            log.error("Request not found with UUID: {}", requestId);
             throw new IllegalArgumentException("Request not found with UUID: " + requestId);
         }
         Request requestEntity = requestOpt.get();
-        log.debug("Successfully retrieved request: {}", requestEntity.getReqUUID());
-
-        // STEP 2: Create product with proper transaction management
-        // @Transactional annotation ensures ACID properties
-        log.info("Step 2: Creating product with transaction management");
         Product product = buildProductEntityForNew(productModel, requestEntity);
-
-        // STEP 3: Handle relationships correctly using cascading
-        // CascadeType.ALL + orphanRemoval=true ensures proper lifecycle management
-        log.info("Step 3: Saving product with cascading relationships");
-        Product savedProduct = productRepository.save(product);
-
-        log.info("Successfully created product '{}' with {} image(s) for request: {}",
-                savedProduct.getProductName(),
-                savedProduct.getListPicProMap() != null ? savedProduct.getListPicProMap().size() : 0,
-                requestId);
-
-        return savedProduct;
+        return productRepository.save(product);
     }
 
     /**
-     * Validate the request entity is in a proper state for product creation
-     */
-    private void validateRequestState(Request requestEntity) {
-        if (requestEntity.getReqUUID() == null) {
-            throw new IllegalStateException("Request has invalid UUID");
-        }
-        // Add additional business validations as needed:
-        // - Check if request is not expired
-        // - Check if request is not deleted
-        // - Check if request allows product creation
-        // - Check user permissions
-    }
-
-    /**
-     * Build the Product entity with all relationships
+     * Build the Product entity with all relationships. Validation is deliberately
+     * repeated here so direct service callers cannot bypass the media limits.
      */
     private Product buildProductEntityForNew(ProductModel productModel, Request requestEntity) {
         Product product = new Product();
         product.setProductName(productModel.getProductName());
+        product.setDescription(productModel.getDescription());
         product.setTotal_amount(productModel.getQuantity());
         product.setPrice(productModel.getPrice());
         if (productModel.getProductType() != null && !productModel.getProductType().isBlank()) {
@@ -150,27 +97,29 @@ public class CoreProductService {
         }
         product.setRequest(requestEntity);
 
-        // Handle image relationships
-        List<String> imageDataList = productModel.getPictureModels().stream().map(PictureModel::getData)
-                .collect(Collectors.toList());
-        if (imageDataList != null && !imageDataList.isEmpty()) {
-            List<ProductPictureMap> picMapList = new ArrayList<>();
-            for (String imageData : imageDataList) {
-                if (imageData != null && !imageData.isBlank()) {
-                    // Create Picture entity
-                    Picture picture = new Picture();
-                    picture.setTitle("product-image");
-                    picture.setData(imageData);
-
-                    // Create mapping entity (bidirectional relationship)
-                    ProductPictureMap picMap = new ProductPictureMap(product, picture);
-                    picMapList.add(picMap);
-                }
-            }
-            // Set the relationship - cascade will handle persistence
-            product.setListPicProMap(picMapList);
-        }
-
+        List<PictureModel> pictureModels = productModel.getPictureModels() == null
+                ? List.of()
+                : productModel.getPictureModels();
+        List<String> data = pictureModels.stream().map(PictureModel::getData).toList();
+        List<String> mediaTypes = pictureModels.stream().map(PictureModel::getMediaType).toList();
+        product.setListPicProMap(buildPictureMaps(product, data, mediaTypes));
         return product;
+    }
+
+    private List<ProductPictureMap> buildPictureMaps(Product product, List<String> data,
+            List<String> declaredMediaTypes) {
+        List<ProductMediaValidator.NormalizedMedia> attachments = ProductMediaValidator
+                .validate(data, declaredMediaTypes);
+        List<ProductPictureMap> picMapList = new ArrayList<>();
+        for (ProductMediaValidator.NormalizedMedia attachment : attachments) {
+            Picture picture = new Picture();
+            picture.setTitle(ProductMediaValidator.VIDEO.equals(attachment.mediaType())
+                    ? "product-video"
+                    : "product-image");
+            picture.setData(attachment.data());
+            picture.setMediaType(attachment.mediaType());
+            picMapList.add(new ProductPictureMap(product, picture));
+        }
+        return picMapList;
     }
 }

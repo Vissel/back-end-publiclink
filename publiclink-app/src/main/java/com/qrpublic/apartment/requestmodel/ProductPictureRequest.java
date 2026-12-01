@@ -19,4 +19,11 @@ public class ProductPictureRequest {
     private String title;
 
     private String data;
+
+    /** Optional IMAGE/VIDEO hint; inferred from the data URI when omitted. */
+    private String mediaType;
+
+    public ProductPictureRequest(String title, String data) {
+        this(title, data, null);
+    }
 }

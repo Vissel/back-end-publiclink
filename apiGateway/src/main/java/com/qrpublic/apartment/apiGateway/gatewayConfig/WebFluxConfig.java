@@ -7,7 +7,8 @@ import org.springframework.web.reactive.config.WebFluxConfigurer;
 @Configuration
 public class WebFluxConfig implements WebFluxConfigurer {
 
-    private static final int MAX_IN_MEMORY_BUFFER_SIZE = 10 * 1024 * 1024; // 10 MB
+    // Base64 expands the allowed product media payload by roughly one third.
+    private static final int MAX_IN_MEMORY_BUFFER_SIZE = 20 * 1024 * 1024; // 20 MB
 
     @Override
     public void configureHttpMessageCodecs(ServerCodecConfigurer configurer) {

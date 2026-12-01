@@ -156,12 +156,24 @@ public class OrderImpl implements OrderService {
                         throw new ApplicationException("This sale has ended.", 400);
                     }
 
-                    // 4. Check product stock with write lock — ensure at least one product has
-                    // remaining qty
+                    // 4. Check product stock with write lock — the sold quantity
+                    // is the sum of the orders already written, not the
+                    // product.amount column: that column was editable through
+                    // the seller's edit dialog and can disagree with the orders.
+                    // Lock order: environment (row) -> products -> orders, so
+                    // concurrent orders for the same link serialize at the
+                    // environment row even before the first order exists.
                     List<Product> products = productRepo.findProductsByRequestWithWriteLock(env.getRequest());
-                    boolean hasStock = products.stream()
-                            .anyMatch(p -> p.getAmount() < p.getTotal_amount());
-                    if (!hasStock) {
+                    List<Order> existingOrders = orderRepo.findOrdersBySaleEnvironmentForUpdate(env);
+                    int orderedAmount = existingOrders.stream().mapToInt(Order::getAmount).sum();
+                    Product stockProduct = null;
+                    for (Product p : products) {
+                        if (p.getTotal_amount() - orderedAmount >= req.getAmount()) {
+                            stockProduct = p;
+                            break;
+                        }
+                    }
+                    if (stockProduct == null) {
                         throw new ApplicationException("No products available", 400);
                     }
 
@@ -176,15 +188,10 @@ public class OrderImpl implements OrderService {
                     order.setGetMoney(false);
                     order = orderRepo.save(order);
 
-                    // 6. Decrement stock: increment Product.amount by ordered quantity on first
-                    // available product
-                    for (Product p : products) {
-                        if (p.getAmount() < p.getTotal_amount()) {
-                            p.setAmount(p.getAmount() + req.getAmount());
-                            productRepo.save(p);
-                            break;
-                        }
-                    }
+                    // 6. Record the sold quantity on the product so it matches
+                    // the orders that actually exist.
+                    stockProduct.setAmount(orderedAmount + req.getAmount());
+                    productRepo.save(stockProduct);
 
                     // 7. Build response
                     AddOrderResponse response = new AddOrderResponse();

@@ -29,6 +29,9 @@ public class Product {
 
 	private String productName;
 
+	@Column(columnDefinition = "TEXT")
+	private String description;
+
 	private int amount;
 
 	private String unit;

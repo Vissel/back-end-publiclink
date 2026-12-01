@@ -14,6 +14,17 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Lock(LockModeType.PESSIMISTIC_READ)
     List<Order> findOrdersBySaleEnvironment(SaleEnvironment saleEnvironment);
 
+    /**
+     * Locked order rows for the stock check. The environment row is already
+     * locked for write by the caller, which also serializes creation when no
+     * order row exists yet; this lock keeps the ordering explicit and covers a
+     * future caller that does not hold the environment lock.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.saleEnvironment = :saleEnvironment")
+    List<Order> findOrdersBySaleEnvironmentForUpdate(
+            @Param("saleEnvironment") SaleEnvironment saleEnvironment);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("SELECT o FROM Order o WHERE o.saleEnvironment.envId IN :envIds")
     List<Order> findOrdersByEnvironmentIds(@Param("envIds") List<String> envIds);

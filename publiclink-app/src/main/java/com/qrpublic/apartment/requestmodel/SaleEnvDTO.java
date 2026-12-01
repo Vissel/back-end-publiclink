@@ -42,6 +42,7 @@ public class SaleEnvDTO {
     private String requestUUID;
 
     private String productName;
+    private String productDescription;
     /** ID of the first product, whose title the seller/admin lists display. */
     private Long productId;
     private String publicLink;

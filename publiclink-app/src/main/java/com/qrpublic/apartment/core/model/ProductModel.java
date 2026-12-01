@@ -8,6 +8,7 @@ import java.util.List;
 public class ProductModel {
     private Long productId;
     private String productName;
+    private String description;
 
     private int quantity;
 

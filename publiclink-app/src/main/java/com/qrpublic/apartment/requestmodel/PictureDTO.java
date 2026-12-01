@@ -15,4 +15,11 @@ public class PictureDTO {
 	private String title;
 
 	private String data;
+
+	/** IMAGE or VIDEO. */
+	private String mediaType;
+
+	public PictureDTO(String link, String title, String data) {
+		this(link, title, data, "IMAGE");
+	}
 }

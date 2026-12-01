@@ -127,6 +127,9 @@
     <changeSet id="043" author="thach">
         <sqlFile path="db/changelog/changeset-043-add-request-created-by-username.sql"/>
     </changeSet>
+    <changeSet id="044" author="thach">
+        <sqlFile path="db/changelog/changeset-044-product-description-media-type.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

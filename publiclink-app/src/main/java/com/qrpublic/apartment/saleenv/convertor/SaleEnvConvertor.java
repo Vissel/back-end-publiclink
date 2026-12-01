@@ -24,9 +24,11 @@ public class SaleEnvConvertor {
         public static SaleEnvDTO.SaleEnvDTOBuilder buildEnvDTO(SaleEnvironment env) {
                 Request req = org.hibernate.Hibernate.isInitialized(env.getRequest()) ? env.getRequest() : null;
                 String productName = CommonConstant.EMPTY;
+                String productDescription = null;
                 if (req != null && org.hibernate.Hibernate.isInitialized(req.getProducts())
                                 && !req.getProducts().isEmpty()) {
                         productName = req.getProducts().getFirst().getProductName();
+                        productDescription = req.getProducts().getFirst().getDescription();
                 }
                 List<OrderDTO> orders = org.hibernate.Hibernate.isInitialized(env.getListOrder())
                                 ? createListOrderDTO(env.getListOrder())
@@ -39,6 +41,7 @@ public class SaleEnvConvertor {
                                 .plannedStartedAt(DateUtils.dateToLocalTimeString(env.getWillStartedAt()))
                                 .sellerName(req != null ? req.getSellerName() : null)
                                 .productName(productName)
+                                .productDescription(productDescription)
                                 .productId(req != null && org.hibernate.Hibernate.isInitialized(req.getProducts())
                                                 && !req.getProducts().isEmpty()
                                                                 ? req.getProducts().getFirst().getProductId()
@@ -57,8 +60,10 @@ public class SaleEnvConvertor {
                         int totalProductQuantity) {
                 Request req = env.getRequest();
                 String productName = CommonConstant.EMPTY;
+                String productDescription = null;
                 if (products != null && !products.isEmpty()) {
                         productName = products.getFirst().getProductName();
+                        productDescription = products.getFirst().getDescription();
                 }
                 List<OrderDTO> orderDTOs = (orders != null && !orders.isEmpty())
                                 ? createListOrderDTO(orders)
@@ -71,6 +76,7 @@ public class SaleEnvConvertor {
                                 .plannedStartedAt(DateUtils.dateToLocalTimeString(env.getWillStartedAt()))
                                 .sellerName(req != null ? req.getSellerName() : null)
                                 .productName(productName)
+                                .productDescription(productDescription)
                                 .productId(products != null && !products.isEmpty()
                                                 ? products.getFirst().getProductId()
                                                 : null)
@@ -122,6 +128,9 @@ public class SaleEnvConvertor {
                                 .envStatus(model.getEnvState() == EnvStateEnum.ACTIVE)
                                 .productName(model.getProducts() != null && !model.getProducts().isEmpty()
                                                 ? model.getProducts().getFirst().getProductName()
+                                                : null)
+                                .productDescription(model.getProducts() != null && !model.getProducts().isEmpty()
+                                                ? model.getProducts().getFirst().getDescription()
                                                 : null)
                                 .productId(model.getProducts() != null && !model.getProducts().isEmpty()
                                                 ? model.getProducts().getFirst().getProductId()

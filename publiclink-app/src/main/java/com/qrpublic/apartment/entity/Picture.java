@@ -27,6 +27,10 @@ public class Picture {
 	@Column(columnDefinition = "LONGTEXT")
 	private String data;
 
+	/** IMAGE or VIDEO; legacy rows default to IMAGE. */
+	@Column(name = "media_type", nullable = false, length = 10)
+	private String mediaType = "IMAGE";
+
 	public Picture(String l, String t) {
 		this.link = l;
 		this.title = t;

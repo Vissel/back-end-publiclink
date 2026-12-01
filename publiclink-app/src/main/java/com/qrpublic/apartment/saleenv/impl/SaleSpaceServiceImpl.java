@@ -12,6 +12,7 @@ import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.entity.*;
 import com.qrpublic.apartment.exception.EnvironmentCreationException;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
+import com.qrpublic.apartment.product.ProductMediaValidator;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
 import com.qrpublic.apartment.requestmodel.OrderDTO;
@@ -88,16 +89,13 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
             @Override
             public GetSaleSpaceResponse process() {
                 final String loggedInUsername = getHeader(headers, HeaderConstant.USER_ID_HEADER);
-                // 1. Extract subject (requestUUID) from token, get Request
                 String requestUUID = (String) linkService.extractClaimByKey(token, LinkConstant.CLAIM_SUBJECT);
                 Optional<Request> requestOpt = coreRequestService.getRequestByUuid(requestUUID);
 
-                // 2. Extract usernameOfEnv claim, find Seller (empty if not found)
                 String usernameOfEnv = (String) linkService.extractClaimByKey(token, LinkConstant.PARAM_USERNAME);
                 UserModel userModel = findUserByUsername(usernameOfEnv);
                 boolean isValidSellerView = checkValidSellerView(userModel, loggedInUsername, headers);
 
-                // 4. Get SaleEnvironment from Request, fetch list order and list product
                 SaleEnvironment saleEnvironment = requestOpt
                         .flatMap(saleEnvironmentRepository::findFirstByRequestOrderByCreatedAtDesc)
                         .orElseThrow(() -> new EnvironmentCreationException("Environment not found:" + requestUUID));
@@ -107,8 +105,6 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                         .map(SaleEnvironment::getListOrder)
                         .orElse(Collections.emptyList());
 
-                // Fetch products with pictures using separate query to avoid multi-bag fetch
-                // issue
                 List<Product> products = saleEnvironmentRepository.findWithRequestById(envId)
                         .map(se -> se.getRequest().getReqId())
                         .map(productRepository::findProductsWithPicturesByRequestId)
@@ -122,9 +118,6 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                     Map<String, Object> headers) {
                 if (userModel != null) {
                     final String sellerName = userModel.getUsername();
-                    // The owner, or an admin reviewing the page: both get the
-                    // seller view - the same data and the same actions - and
-                    // the presented token still has to validate.
                     if (callerRoleService.isOwnerOrAdmin(loggedInUsername, sellerName)) {
                         String authHeader = getHeader(headers, HeaderConstant.AUTHORIZATION);
                         if (authHeader != null && authHeader.startsWith(HeaderConstant.BEARER_PREFIX)) {
@@ -136,21 +129,14 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                 return false;
             }
 
-            /**
-             * Case-insensitive header lookup.
-             * Spring WebFlux + Netty normalises header names to lowercase,
-             * so a plain Map.get("X-User-ID") returns null.
-             */
             private String getHeader(Map<String, Object> headers, String name) {
                 if (headers == null || name == null) {
                     return null;
                 }
-                // Try exact match first
                 Object val = headers.get(name);
                 if (val != null) {
                     return val.toString();
                 }
-                // Fall back to case-insensitive search
                 String lower = name.toLowerCase();
                 for (Map.Entry<String, Object> entry : headers.entrySet()) {
                     if (entry.getKey().toLowerCase().equals(lower)) {
@@ -162,9 +148,7 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
 
             private UserModel findUserByUsername(String username) {
                 return Stream.of(username).filter(Objects::nonNull)
-                        .map(u -> {
-                            return coreUserService.findByUsername(u);
-                        })
+                        .map(coreUserService::findByUsername)
                         .filter(Objects::nonNull)
                         .findFirst()
                         .orElse(null);
@@ -204,8 +188,6 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         response.setPlannedStartedAt(saleEnvironment.getWillStartedAt() != null
                 ? saleEnvironment.getWillStartedAt().toString()
                 : null);
-        // Computed here against DB time: the browser must not decide whether a
-        // scheduled sale has opened, and the order path applies the same rule.
         response.setNotStartedYet(saleEnvironment.getWillStartedAt() != null && saleEnvironment.getWillStartedAt()
                 .after(new java.sql.Timestamp(coreTimezoneService.getNow().getTime())));
         response.setListOrder(toOrderDTOs(orders, saleEnvironment.getPublicLink()));
@@ -214,7 +196,6 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         response.setProductType(products.isEmpty() || products.get(0).getProductType() == null
                 ? "STANDARD"
                 : products.get(0).getProductType());
-        // Shown to everyone: the buyer needs it to pay, the seller to check it.
         response.setTransferInfo(environmentTransferDomain.resolve(saleEnvironment));
         return response;
     }
@@ -253,26 +234,40 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         }
         Product product = opt.get();
         product.setProductName(req.getProductName());
+        if (req.getDescription() != null) {
+            product.setDescription(req.getDescription());
+        }
         product.setAmount(req.getAmount());
         product.setUnit(req.getUnit());
         product.setPrice(req.getPrice());
-        // product.setTotal_amount(req.getTotalAmount());
+        // The edit dialog's stock field edits the total the seller can sell
+        // and sends the sold quantity (amount) back unchanged; the order path
+        // recomputes amount from the orders that actually exist.
+        if (req.getTotalAmount() > 0) {
+            product.setTotal_amount(req.getTotalAmount());
+        }
 
-        // Mutate Hibernate's managed collection in place. Replacing it with a new
-        // list dereferences the orphanRemoval collection and fails at transaction
-        // commit; clearing the managed collection lets Hibernate delete the old
-        // mappings and their pictures before cascading the new ones.
+        // Keep Hibernate's managed collection and mutate it in place. Replacing
+        // the orphanRemoval collection fails at commit with a dereferenced collection.
         if (req.getListPicProMap() != null) {
+            List<ProductPictureRequest> requestedPictures = req.getListPicProMap();
+            List<String> data = requestedPictures.stream().map(ProductPictureRequest::getData).toList();
+            List<String> mediaTypes = requestedPictures.stream().map(ProductPictureRequest::getMediaType).toList();
+            List<ProductMediaValidator.NormalizedMedia> attachments = ProductMediaValidator
+                    .validate(data, mediaTypes);
+
             List<ProductPictureMap> picMaps = product.getListPicProMap();
             if (picMaps == null) {
                 picMaps = new ArrayList<>();
                 product.setListPicProMap(picMaps);
             }
             picMaps.clear();
-            for (ProductPictureRequest picDTO : req.getListPicProMap()) {
+            for (int i = 0; i < attachments.size(); i++) {
+                ProductMediaValidator.NormalizedMedia attachment = attachments.get(i);
                 Picture picture = new Picture();
-                picture.setTitle(picDTO.getTitle());
-                picture.setData(picDTO.getData());
+                picture.setTitle(requestedPictures.get(i).getTitle());
+                picture.setData(attachment.data());
+                picture.setMediaType(attachment.mediaType());
                 picMaps.add(new ProductPictureMap(product, picture));
             }
         }
@@ -294,12 +289,13 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                 pictures = p.getListPicProMap().stream()
                         .filter(map -> map.getPicture() != null)
                         .map(map -> new PictureDTO(map.getPicture().getLink(), map.getPicture().getTitle(),
-                                map.getPicture().getData()))
+                                map.getPicture().getData(), map.getPicture().getMediaType()))
                         .toList();
             }
             ProductDTO dto = new ProductDTO(p.getProductName(), p.getAmount(), p.getUnit(),
                     p.getPrice(), p.getTotal_amount(), pictures);
             dto.setProductId(p.getProductId());
+            dto.setDescription(p.getDescription());
             result.add(dto);
         }
         return result;

@@ -23,6 +23,7 @@ import com.qrpublic.apartment.integration.OperatedUserClient;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
 import com.qrpublic.apartment.model.SellerDTO;
 import com.qrpublic.apartment.model.UserType;
+import com.qrpublic.apartment.product.ProductMediaValidator;
 import com.qrpublic.apartment.product.request.CreateProductRequest;
 import com.qrpublic.apartment.repository.PricingRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
@@ -185,6 +186,12 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         // validation: nothing has been written yet at this point.
         final SaleWindow window = resolveWindow(requestObject, planPreview.getDeadline());
 
+        // Validate attachments before consuming quota so an invalid upload can
+        // never cost the seller a plan slot.
+        if (requestObject.getProductRequest() != null) {
+            validateProductCreationRequest(requestObject.getProductRequest());
+        }
+
         // Quota is only consumed once the window is known to be acceptable,
         // and from the plan the caller picked on screen when one was picked.
         final com.qrpublic.apartment.core.model.PlanGateModel consumed = paymentPlanService
@@ -192,7 +199,6 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
 
         if (requestObject.getProductRequest() != null) {
             log.info("Step 2: Validating business rules");
-            validateProductCreationRequest(requestObject.getProductRequest());
             ProductModel productModel = convertToProductModel(requestObject.getProductRequest());
             coreProductService.createProductProdImage(requestEntity.getReqId(), productModel);
         }
@@ -218,20 +224,20 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
     private ProductModel convertToProductModel(CreateProductRequest productRequest) {
         ProductModel productModel = new ProductModel();
         productModel.setProductName(productRequest.getName());
+        productModel.setDescription(productRequest.getDescription());
         productModel.setQuantity(productRequest.getQuantity());
         productModel.setUnit(Currency.getInstance("VND").getCurrencyCode());
         productModel.setPrice(productRequest.getPrice());
         productModel.setProductType(productRequest.getProductType());
         // productModel.setTotalQuantity(productRequest.getQuantity() *
         // productRequest.getPrice());
-        productModel.setPictureModels(
-                productRequest.getImageDataList() != null && !productRequest.getImageDataList().isEmpty()
-                        ? productRequest.getImageDataList().stream().map(imageData -> {
-                            PictureModel pictureModel = new PictureModel();
-                            pictureModel.setData(imageData);
-                            return pictureModel;
-                        }).collect(Collectors.toList())
-                        : List.of());
+        productModel.setPictureModels(ProductMediaValidator.validate(productRequest.getImageDataList()).stream()
+                .map(media -> {
+                    PictureModel pictureModel = new PictureModel();
+                    pictureModel.setData(media.data());
+                    pictureModel.setMediaType(media.mediaType());
+                    return pictureModel;
+                }).collect(Collectors.toList()));
         return productModel;
     }
 
@@ -318,7 +324,7 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
                                                         .onErrorResume(rollbackError -> {
                                                             log.error(
                                                                     "Rollback also failed for: {}. Manual cleanup required!",
-                                                                    username, rollbackError);
+                                                                    username, rollbackError.getMessage());
                                                             return Mono.<SellerModel>error(new RuntimeException(
                                                                     "Failed to create seller and rollback failed. Manual cleanup required!",
                                                                     e));
@@ -422,8 +428,8 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
             final long requestedMillis = requestObj.getSellerRequest().getPrice().getDurationHours() * ONE_HOUR_MILI;
             end = new java.util.Date(now.getTime() + requestedMillis);
             if (planDeadline != null && end.after(planDeadline)) {
-                log.info("Clamping public link expiry for [{}] from {} to plan deadline {}",
-                        sellerUsername, end, planDeadline);
+                log.info("Clamping public link expiry from [{}] to [{}]",
+                        end, planDeadline);
                 end = planDeadline;
             }
         }
@@ -564,6 +570,9 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         if (env.getRequest() != null && env.getRequest().getReqId() != null) {
             List<com.qrpublic.apartment.entity.Product> products = coreProductService
                     .getProductsWithPicturesByRequestId(env.getRequest().getReqId());
+            if (!products.isEmpty()) {
+                environmentDetailResponse.setProductDescription(products.getFirst().getDescription());
+            }
             List<PictureDTO> pictures = products.stream()
                     .filter(p -> p.getListPicProMap() != null)
                     .flatMap(p -> p.getListPicProMap().stream())
@@ -571,7 +580,8 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
                     .map(ppm -> new PictureDTO(
                             ppm.getPicture().getLink(),
                             ppm.getPicture().getTitle(),
-                            ppm.getPicture().getData()))
+                            ppm.getPicture().getData(),
+                            ppm.getPicture().getMediaType()))
                     .toList();
             environmentDetailResponse.setProductPictures(pictures);
         }
@@ -633,6 +643,7 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         if (productRequest.getQuantity() < 0) {
             throw new IllegalArgumentException("Product quantity cannot be negative");
         }
+        ProductMediaValidator.validate(productRequest.getImageDataList());
     }
 
     @Override
@@ -647,16 +658,17 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         }
 
         return operatedSellerClient.findUserByUsername(new FindUserAuthenRequest(sellerUsername))
-                .switchIfEmpty(Mono.error(new RuntimeException("No auth data found for seller: " + sellerUsername)))
+                .switchIfEmpty(Mono.error(new RuntimeException("No auth data found for request UUID: " + requestUuid)))
                 .flatMap(authData -> {
                     String existingToken = authData.getAuthenticationToken();
                     if (StringUtils.isBlank(existingToken)) {
-                        return Mono.error(new RuntimeException("No existing auth token for seller: " + sellerUsername));
+                        return Mono
+                                .error(new RuntimeException("No existing auth token for request UUID: " + requestUuid));
                     }
 
                     ExtendAuthenTokenRequest extendReq = new ExtendAuthenTokenRequest();
                     extendReq.setExistingToken(existingToken);
-                    extendReq.setExtensionMillis(15 * 60 * 1000); // 15 minutes
+                    extendReq.setExtensionMillis(15 * 60 * 1000);
 
                     return securityCheckClient.extendAuthenToken(extendReq)
                             .flatMap(newTokenResp -> {

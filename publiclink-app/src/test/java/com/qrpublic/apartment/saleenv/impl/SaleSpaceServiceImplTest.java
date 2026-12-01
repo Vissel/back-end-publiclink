@@ -6,11 +6,13 @@ import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.core.service.CoreUserService;
 import com.qrpublic.apartment.core.model.PictureModel;
 import com.qrpublic.apartment.core.model.ProductModel;
+import com.qrpublic.apartment.core.model.UserModel;
 import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.entity.Picture;
 import com.qrpublic.apartment.entity.Product;
 import com.qrpublic.apartment.entity.ProductPictureMap;
 import com.qrpublic.apartment.entity.Request;
+import com.qrpublic.apartment.entity.SaleEnvironment;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
@@ -18,6 +20,7 @@ import com.qrpublic.apartment.requestmodel.PictureDTO;
 import com.qrpublic.apartment.requestmodel.ProductDTO;
 import com.qrpublic.apartment.requestmodel.ProductPictureRequest;
 import com.qrpublic.apartment.requestmodel.UpdateProductRequest;
+import com.qrpublic.apartment.saleenv.response.GetSaleSpaceResponse;
 import com.qrpublic.apartment.service.CallerRoleService;
 import com.qrpublic.apartment.service.LinkService;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
@@ -258,6 +261,29 @@ class SaleSpaceServiceImplTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("1.5 MB image");
         assertThat(productRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void saleSpaceResponseExposesLinkOwnerUsernameForClientSideOwnershipChecks() {
+        UserModel userModel = UserModel.builder()
+                .username("seller")
+                .name("Seller display name")
+                .build();
+        SaleEnvironment environment = new SaleEnvironment(request);
+
+        GetSaleSpaceResponse response = ReflectionTestUtils.invokeMethod(
+                saleSpaceService,
+                "buildGetSaleSpaceResponse",
+                environment,
+                List.of(),
+                List.of(product),
+                userModel,
+                false,
+                request.getReqUUID());
+
+        assertThat(response).isNotNull();
+        assertThat(response.getSellerFullName()).isEqualTo("Seller display name");
+        assertThat(response.getSellerUsername()).isEqualTo("seller");
     }
 
     private UpdateProductRequest updateRequest(List<ProductPictureRequest> pictures) {

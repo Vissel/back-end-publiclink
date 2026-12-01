@@ -169,7 +169,8 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
             String requestUUID) {
         GetSaleSpaceResponse response = new GetSaleSpaceResponse();
         response.setReqUuid(requestUUID);
-        response.setSellerFullName(userModel.getName());
+        response.setSellerFullName(userModel == null ? null : userModel.getName());
+        response.setSellerUsername(userModel == null ? null : userModel.getUsername());
         if (isValidSellerView) {
             response.setIsSellerView(true);
         }

@@ -27,6 +27,11 @@ public class GetSaleSpaceResponse extends BaseResponse {
     private List<ProductDTO> listProduct;
     private List<OrderDTO> listOrder;
     private String sellerFullName;
+    /**
+     * Username that owns the sale link. The UI uses it to distinguish the
+     * owner from another signed-in seller; display names are not identities.
+     */
+    private String sellerUsername;
 
     private Boolean isSellerView;
     private int availableAmount;

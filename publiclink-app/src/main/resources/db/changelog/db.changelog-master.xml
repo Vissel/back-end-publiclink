@@ -130,6 +130,9 @@
     <changeSet id="044" author="thach">
         <sqlFile path="db/changelog/changeset-044-product-description-media-type.sql"/>
     </changeSet>
+    <changeSet id="045" author="thach">
+        <sqlFile path="db/changelog/changeset-045-create-push-subscription.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

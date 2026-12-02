@@ -145,6 +145,42 @@ class NewsEndToEndTest {
                                 () -> postDomain.share(post.getUuid())).getErrorCode());
         }
 
+        /**
+         * Liking needs no account, so an anonymous visitor arrives as a browser
+         * token. This runs the real unique key: the toggle must hold per device,
+         * two devices must not share one row, and a token must never land on an
+         * account's row.
+         */
+        @Test
+        void anonymousVisitorsVoteAsTheirBrowserAndStaySeparate() {
+                stubExternal();
+                PostView post = postDomain.create(PostType.NEWS, "public square", null, List.of(), "writerA");
+                String browserOne = "dev:6f1c9a2e-3b44-4c1a-9d7e-0a5b2c8e1f44";
+                String browserTwo = "dev:11111111-2222-4333-8444-555555555555";
+
+                NewsVoteDomain.VoteOutcome up = voteDomain.vote(post.getUuid(), 1, browserOne);
+                assertEquals(1, up.score());
+                assertEquals(1, up.myVote(), "the toggle state comes back for a visitor too");
+
+                // Same browser, second tap: toggles off rather than double-counting.
+                assertEquals(0, voteDomain.vote(post.getUuid(), 1, browserOne).score());
+
+                voteDomain.vote(post.getUuid(), 1, browserOne);
+                voteDomain.vote(post.getUuid(), 1, browserTwo);
+                assertEquals(3, voteDomain.vote(post.getUuid(), 1, "writerB").score(),
+                                "a signed-in vote joins two device votes as a third distinct row");
+
+                // Reads decorate with the same key the vote was written under.
+                assertEquals(1, postDomain.detail(post.getUuid(), browserOne).getMyVote());
+                assertEquals(1, postDomain.detail(post.getUuid(), "writerB").getMyVote());
+                assertNull(postDomain.detail(post.getUuid(), browserTwo.replace("11111111", "99999999"))
+                                .getMyVote(), "an unknown browser sees no vote of its own");
+
+                assertEquals(401, assertThrows(ApplicationException.class,
+                                () -> voteDomain.vote(post.getUuid(), 1, null)).getErrorCode(),
+                                "no key at all stays refused, or every refresh is a new vote");
+        }
+
         // ------------------------------------------------------------------ helpers
 
         private void stubExternal() {

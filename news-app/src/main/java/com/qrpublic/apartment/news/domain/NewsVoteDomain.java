@@ -18,8 +18,16 @@ import java.util.Optional;
  * the plan's deltas in the same transaction.
  *
  * Guidelines carry no vote bar (rules are not ranked), so voting on one is
- * refused here, not just hidden in the UI. Identity is the gateway-forwarded
- * X-User-ID, never a body field.
+ * refused here, not just hidden in the UI.
+ *
+ * <p>
+ * {@code voterKey} is resolved by the controller and is never taken from the
+ * body
+ * or from a raw header: a signed-in viewer's gateway-forwarded username, or an
+ * anonymous viewer's {@code dev:<uuid>} device token. The column is named
+ * {@code username} but holds either, and the {@code dev:} prefix keeps the two
+ * namespaces from colliding. A blank key means the request carried neither, and
+ * is refused — an unkeyed vote could be repeated without limit.
  */
 @Slf4j
 @Component
@@ -32,9 +40,9 @@ public class NewsVoteDomain {
     @Autowired
     private CoreNewsService coreNewsService;
 
-    public VoteOutcome vote(String uuid, Integer requested, String callerUsername) {
-        if (callerUsername == null || callerUsername.isBlank()) {
-            throw new ApplicationException("Authentication is required.", 401);
+    public VoteOutcome vote(String uuid, Integer requested, String voterKey) {
+        if (voterKey == null || voterKey.isBlank()) {
+            throw new ApplicationException("Sign in, or allow this browser to remember your vote.", 401);
         }
         if (requested == null || (requested != 1 && requested != -1 && requested != 0)) {
             throw new IllegalArgumentException("A vote must be 1, -1 or 0.");
@@ -48,7 +56,7 @@ public class NewsVoteDomain {
             throw new ApplicationException("Guidelines cannot be voted on.", 400);
         }
 
-        Optional<NewsVoteEntity> existing = coreNewsService.findVote(post.getId(), callerUsername);
+        Optional<NewsVoteEntity> existing = coreNewsService.findVote(post.getId(), voterKey);
         VotePlan plan = VotePlan.plan(existing.map(NewsVoteEntity::getVote).orElse(null), requested);
 
         if (plan.newVote() == 0) {
@@ -57,7 +65,7 @@ public class NewsVoteDomain {
             NewsVoteEntity row = existing.orElseGet(() -> {
                 NewsVoteEntity created = new NewsVoteEntity();
                 created.setPostId(post.getId());
-                created.setUsername(callerUsername);
+                created.setUsername(voterKey);
                 created.setCreatedAt(new Timestamp(System.currentTimeMillis()));
                 return created;
             });
@@ -70,7 +78,7 @@ public class NewsVoteDomain {
             updated = coreNewsService.applyVoteDeltas(
                     post.getId(), plan.deltaUp(), plan.deltaDown(), plan.deltaScore());
         }
-        log.info("Vote on {} by {}: {} -> {}", uuid, callerUsername,
+        log.info("Vote on {} by {}: {} -> {}", uuid, voterKey,
                 existing.map(NewsVoteEntity::getVote).orElse(0), plan.newVote());
         return new VoteOutcome(updated.getUpCount(), updated.getDownCount(),
                 updated.getScore(), plan.newVote() == 0 ? null : plan.newVote());

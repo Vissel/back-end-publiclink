@@ -5,9 +5,7 @@ import com.qrpublic.apartment.news.domain.ImageUploadPayload;
 import com.qrpublic.apartment.news.exception.ApplicationException;
 import com.qrpublic.apartment.news.request.CreatePostRequest;
 import com.qrpublic.apartment.news.request.EditPostRequest;
-import com.qrpublic.apartment.news.request.VoteRequest;
 import com.qrpublic.apartment.news.response.PostDTO;
-import com.qrpublic.apartment.news.response.VoteResultDTO;
 import com.qrpublic.apartment.news.service.NewsService;
 import com.qrpublic.apartment.news.template.ResponseEntityConvertor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,11 +28,16 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * Authenticated write half of the news API. These paths are NOT in the
- * gateway permit-all list, so reaching them already required a valid JWT; the
- * author is taken ONLY from the gateway-forwarded X-User-ID header (inbound
- * values of that header are stripped by the gateway, so it cannot be forged) —
- * never from the body.
+ * Authenticated write half of the news API: creating, editing and deleting a
+ * post. These paths are NOT in the gateway permit-all list, so reaching them
+ * already required a valid JWT; the author is taken ONLY from the
+ * gateway-forwarded X-User-ID header (inbound values of that header are
+ * stripped
+ * by the gateway, so it cannot be forged) — never from the body.
+ *
+ * Voting is deliberately absent: liking needs no account, so it lives with the
+ * other public surface in {@link PublicNewsController}, under its own voter
+ * key.
  *
  * Everything here is the plain-user surface: NEWS posts. Guidelines share the
  * edit/delete routes below (author-only rules cover the admin case) but are
@@ -90,27 +93,14 @@ public class NewsWriteController {
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
         }
 
-        /** Author-only soft delete; the thread and link stay explainable. */
+        /**
+         * Author-only soft delete; the thread and link stay explainable.
+         */
         @DeleteMapping("/{uuid}")
         public Mono<ResponseEntity<Void>> delete(
                         @PathVariable String uuid,
                         @RequestHeader(value = USER_ID_HEADER, required = false) String caller) {
                 return Mono.fromCallable(() -> newsService.delete(uuid, caller))
-                                .subscribeOn(Schedulers.boundedElastic())
-                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
-        }
-
-        /**
-         * One vote click: 1 up, -1 down, 0 clear. The domain toggles/flips per
-         * VotePlan and answers with the fresh tallies.
-         */
-        @PostMapping("/{uuid}/vote")
-        public Mono<ResponseEntity<VoteResultDTO>> vote(
-                        @PathVariable String uuid,
-                        @RequestBody VoteRequest request,
-                        @RequestHeader(value = USER_ID_HEADER, required = false) String caller) {
-                return Mono.fromCallable(() -> newsService.vote(uuid,
-                                request == null ? null : request.getVote(), caller))
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
         }

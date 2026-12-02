@@ -35,9 +35,17 @@ import java.util.List;
  * validates in preProcess, delegates the work to the domain in process, and
  * returns the {@link Result} error contract the controllers map onto HTTP.
  *
- * Feed and detail reads are public (the optional gateway-forwarded identity
- * only decorates them with myVote); writes take the author ONLY from the
- * X-User-ID header the controller passes down here.
+ * Feed and detail reads are public (the optional viewer identity only decorates
+ * them with myVote); writes take the author ONLY from the X-User-ID header the
+ * controller passes down here.
+ *
+ * <p>
+ * The {@code caller} / {@code callerUsername} parameters below are a resolved
+ * voter key, not a raw header: {@code NewsVoterIdentity} has already turned
+ * (X-User-ID, X-Device-Id) into either a username or a {@code dev:<uuid>}
+ * token,
+ * so reads decorate and votes dedupe identically for signed-in and anonymous
+ * visitors.
  */
 @Slf4j
 @Service

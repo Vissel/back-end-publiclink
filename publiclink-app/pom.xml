@@ -110,6 +110,27 @@
             <groupId>org.springframework.amqp</groupId>
             <artifactId>spring-rabbit</artifactId>
         </dependency>
+
+        <!--
+          Browser push for the notification bell: the only channel that still
+          reaches an administrator whose browser is closed. Same library and
+          versions as chat-app, because a browser holds ONE push subscription
+          per service worker and both services sign with the SAME VAPID key
+          pair - a mismatched key makes the push service answer 403.
+          The library brings its own Apache HTTP client, so it does not
+          interfere with WebFlux's Netty. It does not declare BouncyCastle even
+          though its API exposes EC keys, so the provider is listed explicitly.
+        -->
+        <dependency>
+            <groupId>nl.martijndwars</groupId>
+            <artifactId>web-push</artifactId>
+            <version>5.1.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.81</version>
+        </dependency>
         <dependency>
             <groupId>com.qrpublic.apartment</groupId>
             <artifactId>adapter</artifactId>

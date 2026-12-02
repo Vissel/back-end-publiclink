@@ -1,6 +1,9 @@
 package com.qrpublic.apartment.user.service;
 
 import com.qrpublic.apartment.adapter.template.Result;
+import com.qrpublic.apartment.adapter.user.request.SuperAdminResetPasswordRequest;
+import com.qrpublic.apartment.adapter.user.response.SuperAdminPassChangeResponse;
+import com.qrpublic.apartment.adapter.user.response.SuperAdminResetPasswordResponse;
 import com.qrpublic.apartment.user.service.request.ChangeOwnPasswordRequest;
 import com.qrpublic.apartment.user.service.request.ChangePasswordRequest;
 import com.qrpublic.apartment.user.service.request.CreateUserAuthRequest;
@@ -39,6 +42,21 @@ public interface UserService {
     Mono<Result<RegisterAdminResponse>> registerAdmin(String userName, String role);
 
     Mono<Result<RegisterAdminResponse>> resetChangeTicket(String userName);
+
+    /**
+     * Step 1 of the local admin password change: mails a one-time 6-digit code
+     * and returns the single-use ticket that redeems it. The account must exist
+     * and hold an allowed admin role, and no mail is dispatched unless both
+     * checks pass.
+     */
+    Mono<Result<SuperAdminPassChangeResponse>> requestAdminPasswordChange(String userName);
+
+    /**
+     * Step 2: redeems the ticket with the mailed code and installs the new
+     * password. Nothing is written unless the ticket is live, unused and
+     * code-matched.
+     */
+    Mono<Result<SuperAdminResetPasswordResponse>> resetAdminPassword(SuperAdminResetPasswordRequest request);
 
     /**
      * Create an account with a generated first password (never returned) or

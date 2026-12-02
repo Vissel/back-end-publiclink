@@ -1,6 +1,9 @@
 package com.qrpublic.apartment.user.service;
 
 import com.qrpublic.apartment.adapter.template.Result;
+import com.qrpublic.apartment.adapter.user.request.SuperAdminResetPasswordRequest;
+import com.qrpublic.apartment.adapter.user.response.SuperAdminPassChangeResponse;
+import com.qrpublic.apartment.adapter.user.response.SuperAdminResetPasswordResponse;
 import com.qrpublic.apartment.user.core.UserServiceCore;
 import com.qrpublic.apartment.user.entity.ProfileEntity;
 import com.qrpublic.apartment.user.entity.UserAuthEntity;
@@ -9,6 +12,9 @@ import com.qrpublic.apartment.user.entity.UserEntity;
 import com.qrpublic.apartment.user.exception.UserDeleteException;
 import com.qrpublic.apartment.user.exception.UserErrorEnum;
 import com.qrpublic.apartment.user.exception.UserNotFoundException;
+import com.qrpublic.apartment.user.mail.MailSenderService;
+import com.qrpublic.apartment.user.mail.MailSendResult;
+import com.qrpublic.apartment.user.mail.MailTemplates;
 import com.qrpublic.apartment.user.model.User;
 import com.qrpublic.apartment.user.model.UserType;
 import com.qrpublic.apartment.user.repository.UserAuthEntityRepository;
@@ -32,6 +38,7 @@ import com.qrpublic.apartment.user.service.response.UserUpdateResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -45,6 +52,7 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -78,6 +86,26 @@ public class UserServiceImpl implements UserService {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private MailSenderService mailSenderService;
+
+    @Autowired
+    private MailTemplates mailTemplates;
+
+    @Autowired
+    private AdminPassChangeTicketStore ticketStore;
+
+    @Value("${admin.passchange.mail.recipient:}")
+    private String otpRecipient;
+
+    @Value("${admin.passchange.mail.reply-to:}")
+    private String otpReplyTo;
+
+    @Value("${admin.passchange.allowed-roles:Admin,Badminton_Admin}")
+    private String allowedRolesCsv;
+
+    private final SecureRandom secureRandom = new SecureRandom();
 
     private final TransactionTemplate transactionTemplate;
 
@@ -360,6 +388,180 @@ public class UserServiceImpl implements UserService {
                 .orElse(Result.error(404, "User not found: " + userName));
     }
 
+    private static final Pattern SIX_DIGITS = Pattern.compile("^\\d{6}$");
+
+    @Override
+    public Mono<Result<SuperAdminPassChangeResponse>> requestAdminPasswordChange(String userName) {
+        return Mono.fromCallable(() -> doRequestAdminPasswordChange(userName))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<Result<SuperAdminResetPasswordResponse>> resetAdminPassword(SuperAdminResetPasswordRequest request) {
+        return Mono.fromCallable(() -> transactionTemplate.execute(status -> doResetAdminPassword(request)))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Step 1 of the local admin password change: mail a one-time code and hand
+     * back the ticket that redeems it.
+     *
+     * The ticket goes to the terminal and the code to the mailbox, so neither
+     * channel alone can rewrite a password. The send is synchronous on purpose:
+     * an operator waiting on a 60-second window has to learn about a failed
+     * delivery now, not from a log line after the code never arrives. No ticket
+     * is stored unless the provider accepted the message, and nothing is
+     * dispatched for an unknown or non-admin account.
+     */
+    protected Result<SuperAdminPassChangeResponse> doRequestAdminPasswordChange(String userName) {
+        if (StringUtils.isBlank(userName)) {
+            return Result.error(400, "Username is required");
+        }
+        if (!mailSenderService.isConfigured() || StringUtils.isBlank(otpRecipient)) {
+            return Result.error(503, "Admin password change is not configured: SMTP credentials "
+                    + "or the OTP recipient are missing.");
+        }
+
+        Optional<UserEntity> account = userEntityRepository.findByUsername(userName);
+        if (account.isEmpty()) {
+            return Result.error(404, "User not found: " + userName);
+        }
+        if (!isAdminRole(account.get().getRole())) {
+            return Result.error(403, "Only an administrator account can be changed through this endpoint.");
+        }
+
+        long cooldown = ticketStore.secondsUntilReissueAllowed(userName);
+        if (cooldown > 0) {
+            return Result.error(429, "Wait " + cooldown + " seconds before requesting another code.");
+        }
+
+        String otp = String.format("%06d", secureRandom.nextInt(1_000_000));
+        int ttlSeconds = ticketStore.getTtlSeconds();
+        String maskedRecipient = MailSenderService.mask(otpRecipient);
+
+        long startedAt = System.nanoTime();
+        MailSendResult sent = mailSenderService.sendBlocking(
+                mailTemplates.adminOtp(userName, otp, ttlSeconds, otpRecipient, StringUtils.trimToNull(otpReplyTo)));
+        long tookMillis = (System.nanoTime() - startedAt) / 1_000_000;
+        if (sent != MailSendResult.SENT) {
+            // Nothing stored: an undeliverable code must not leave a live ticket behind.
+            return Result.error(502, "The code could not be emailed to " + maskedRecipient + ": "
+                    + mailFailureReason(sent));
+        }
+
+        String ticket = UUID.randomUUID().toString();
+        ticketStore.put(ticket, userName, AdminPassChangeTicketStore.hashOtp(otp));
+        log.info("Admin password change code dispatched for [{}] to [{}] in {}ms ({})", userName, maskedRecipient,
+                tookMillis, sent);
+
+        SuperAdminPassChangeResponse response = new SuperAdminPassChangeResponse();
+        response.setUserName(userName);
+        response.setStatus("OTP_SENT");
+        response.setMessage("A 6-digit code was sent to " + maskedRecipient + ". It expires in " + ttlSeconds
+                + " seconds. POST /resetPassword with the code and this ticket.");
+        response.setTicketReset(ticket);
+        response.setExpiresInSeconds(ttlSeconds);
+        response.setRecipient(maskedRecipient);
+        return success(response);
+    }
+
+    /**
+     * Step 2: redeem the ticket and install the new password.
+     *
+     * The order is deliberate. Shape checks run before anything is read, so a
+     * malformed request never touches the store or the database; the ticket is
+     * validated before the code, which is what keeps a wrong code from being
+     * reported as an expired ticket; and the code is compared before the ticket
+     * is burned, so two mistypes still leave a chance to finish. A validated
+     * ticket is consumed before the write even when a later check fails - a
+     * password attempt is not replayable.
+     */
+    protected Result<SuperAdminResetPasswordResponse> doResetAdminPassword(SuperAdminResetPasswordRequest request) {
+        if (request == null || StringUtils.isAnyBlank(request.getUserName(), request.getTicketReset(),
+                request.getOtp(), request.getNewPassword(), request.getConfirmPassword())) {
+            return Result.error(400, "Username, ticket, code, new password and confirmation are required");
+        }
+        String userName = request.getUserName();
+        if (!SIX_DIGITS.matcher(request.getOtp()).matches()) {
+            return Result.error(400, "The code must be 6 digits");
+        }
+        if (request.getNewPassword().length() < 8) {
+            return Result.error(400, "New password must be at least 8 characters");
+        }
+        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
+            return Result.error(400, "The two passwords do not match");
+        }
+
+        if (!ticketStore.hasLiveTicket(request.getTicketReset(), userName)) {
+            return Result.error(401, "Invalid or expired reset ticket. Trigger /passChangeRequest again.");
+        }
+        if (!ticketStore.matchesOtp(request.getTicketReset(), userName, request.getOtp())) {
+            ticketStore.recordOtpFailure(request.getTicketReset());
+            return Result.error(403, "The code is not valid.");
+        }
+        if (!ticketStore.consume(request.getTicketReset(), userName)) {
+            return Result.error(401, "Invalid or expired reset ticket. Trigger /passChangeRequest again.");
+        }
+
+        Optional<UserEntity> found = userEntityRepository.findByUsername(userName);
+        if (found.isEmpty()) {
+            return Result.error(404, "User not found: " + userName);
+        }
+        UserEntity existing = found.get();
+        // The endpoint writes a password for a username taken from the body, so
+        // the role gate is the only thing standing between it and being a
+        // generic password writer - the hazard /api/v1/user/changePassword has.
+        if (!isAdminRole(existing.getRole())) {
+            return Result.error(403, "Only an administrator account can be changed through this endpoint.");
+        }
+        if (passwordEncoder.matches(request.getNewPassword(), existing.getPassword())) {
+            return Result.error(400, "The new password must differ from the current one");
+        }
+
+        existing.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        // The operator chose this secret directly, so the forced first-login
+        // change no longer applies.
+        existing.setMustChangePassword(false);
+        userEntityRepository.save(existing);
+
+        log.info("Admin password changed for user: {} via local OTP flow", userName);
+
+        SuperAdminResetPasswordResponse response = new SuperAdminResetPasswordResponse();
+        response.setUserName(existing.getUsername());
+        response.setChanged(true);
+        response.setMessage("Password changed successfully");
+        return success(response);
+    }
+
+    /**
+     * Role values are free-text here ("Admin", "Badminton_Admin", and the
+     * UserType names), compared case-insensitively because stored rows have
+     * drifted in casing; the list mirrors the gateway's admin authorities.
+     */
+    private boolean isAdminRole(String role) {
+        if (StringUtils.isBlank(role) || StringUtils.isBlank(allowedRolesCsv)) {
+            return false;
+        }
+        for (String allowed : allowedRolesCsv.split(",")) {
+            if (allowed.trim().equalsIgnoreCase(role.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Operator-facing reason for a failed send, without leaking SMTP internals. */
+    private static String mailFailureReason(MailSendResult result) {
+        return switch (result) {
+            case NOT_CONFIGURED -> "SMTP is not configured on this server.";
+            case AUTH_FAILED -> "the SMTP server rejected the credentials (Gmail needs an app password).";
+            case UNREACHABLE -> "the server could not reach the SMTP host (check outbound port 587).";
+            case RELAY_DENIED -> "the provider refused to relay for this sender address.";
+            case TIMEOUT -> "the SMTP server timed out.";
+            default -> "the mail stack reported a failure; see the service log.";
+        };
+    }
+
     protected Result<ChangePasswordResponse> doChangePassword(ChangePasswordRequest request) {
         if (request == null || StringUtils.isBlank(request.getUserName())
                 || StringUtils.isBlank(request.getEncryptedPassword())) {
@@ -446,10 +648,9 @@ public class UserServiceImpl implements UserService {
     private String generateFirstPassword() {
         final String chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
         final int length = 16;
-        SecureRandom random = new SecureRandom();
         StringBuilder password = new StringBuilder(length);
         for (int i = 0; i < length; i++) {
-            password.append(chars.charAt(random.nextInt(chars.length())));
+            password.append(chars.charAt(secureRandom.nextInt(chars.length())));
         }
         return password.toString();
     }

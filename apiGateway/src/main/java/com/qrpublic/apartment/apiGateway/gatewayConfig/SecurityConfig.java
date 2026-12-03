@@ -131,6 +131,15 @@ public class SecurityConfig {
                                                 // (authorities carry plain role strings, no ROLE_ prefix)
                                                 .pathMatchers("/api/v1/user/admin/internal/**")
                                                 .hasAnyAuthority("Admin", "Badminton_Admin")
+                                                // Chat console push registration. Admin roles only,
+                                                // because chat-app's fan-out targets EVERY stored
+                                                // subscription without filtering by recipient: a
+                                                // seller who registered here would be pushed other
+                                                // people's customer conversations. The path is
+                                                // otherwise on the authenticated catch-all, which a
+                                                // seller's valid JWT would satisfy.
+                                                .pathMatchers("/chat/admin/v1/chat/push/**")
+                                                .hasAnyAuthority("Admin", "Badminton_Admin")
                                                 // Payment plan administration and the environment/quota
                                                 // listing live under /admin/v1: sellers hold a valid JWT too,
                                                 // so the path has to be role-restricted here (publiclink-app

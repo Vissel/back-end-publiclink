@@ -80,6 +80,7 @@ public class YogaService {
                         attachEnvMeta(response, request.getToken());
                         attachBuyerPlan(response, request.getToken(), callerUsername, sellerView);
                         response.setBuyerFullName(resolveBuyerFullName(callerUsername));
+                        attachScheduleClock(response);
                         return response;
                     }
                 });
@@ -108,6 +109,7 @@ public class YogaService {
                         attachEnvMeta(response, request.getToken());
                         attachBuyerPlan(response, request.getToken(), callerUsername, sellerView);
                         response.setBuyerFullName(resolveBuyerFullName(callerUsername));
+                        attachScheduleClock(response);
                         return response;
                     }
                 });
@@ -288,6 +290,16 @@ public class YogaService {
         } catch (Exception ignored) {
             // meta is best-effort; the occurrences already carry the essentials
         }
+    }
+
+    /**
+     * Stamp the response with the server's current instant in the yoga
+     * schedule zone so the frontend can calibrate its clock and age
+     * occurrences without trusting the visitor's device timezone.
+     */
+    private void attachScheduleClock(YogaOccurrencesResponse response) {
+        response.setServerNow(yogaEnvAccess.scheduleNow().toString());
+        response.setTimeZone(YogaEnvAccess.SCHEDULE_ZONE.getId());
     }
 
     private LocalDate parseDate(String value) {

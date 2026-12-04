@@ -1,5 +1,6 @@
 package com.qrpublic.apartment.controller;
 
+import com.qrpublic.apartment.constant.HeaderConstant;
 import com.qrpublic.apartment.core.model.EnvStateEnum;
 import com.qrpublic.apartment.exception.ResourceNotFoundException;
 import com.qrpublic.apartment.order.OrderService;
@@ -128,8 +129,10 @@ public class PageController {
     }
 
     @PostMapping("/order")
-    public Mono<ResponseEntity<Object>> addOrder(@RequestBody AddOrderRequest request) {
-        return Mono.fromCallable(() -> orderService.addOrder(request))
+    public Mono<ResponseEntity<Object>> addOrder(
+            @RequestBody AddOrderRequest request,
+            @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String callerUsername) {
+        return Mono.fromCallable(() -> orderService.addOrder(request, callerUsername))
                 .subscribeOn(Schedulers.boundedElastic())
                 .map(result -> {
                     if (result.isSuccess()) {

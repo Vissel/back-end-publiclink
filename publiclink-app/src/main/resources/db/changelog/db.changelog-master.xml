@@ -133,6 +133,18 @@
     <changeSet id="045" author="thach">
         <sqlFile path="db/changelog/changeset-045-create-push-subscription.sql"/>
     </changeSet>
+    <!-- Unified booking/home feature: order buyer identity, yoga payment
+         confirmation credential, and active-only yoga uniqueness so a
+         cancelled booking no longer blocks the same account from rebooking. -->
+    <changeSet id="046" author="thach">
+        <sqlFile path="db/changelog/changeset-046-add-order-buyer-username.sql"/>
+    </changeSet>
+    <changeSet id="047" author="thach">
+        <sqlFile path="db/changelog/changeset-047-yoga-booking-payment-confirm.sql"/>
+    </changeSet>
+    <changeSet id="048" author="thach">
+        <sqlFile path="db/changelog/changeset-048-yoga-booking-active-uniqueness.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

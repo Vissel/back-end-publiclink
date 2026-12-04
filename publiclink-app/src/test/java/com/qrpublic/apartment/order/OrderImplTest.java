@@ -99,7 +99,7 @@ class OrderImplTest {
         sold.setAmount(10);
         when(orderRepo.findOrdersBySaleEnvironmentForUpdate(env)).thenReturn(List.of(sold));
 
-        Result<AddOrderResponse> result = orderService.addOrder(orderRequest(2));
+        Result<AddOrderResponse> result = orderService.addOrder(orderRequest(2), "");
 
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getErrorCode()).isEqualTo(400);
@@ -114,7 +114,7 @@ class OrderImplTest {
         saved.setSaleEnvironment(env);
         when(orderRepo.save(any(Order.class))).thenReturn(saved);
 
-        Result<AddOrderResponse> result = orderService.addOrder(orderRequest(2));
+        Result<AddOrderResponse> result = orderService.addOrder(orderRequest(2), "");
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(result.getData().getAddedAmount()).isEqualTo(2);

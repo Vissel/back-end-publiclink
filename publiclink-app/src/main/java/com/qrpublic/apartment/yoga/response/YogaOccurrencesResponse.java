@@ -23,6 +23,15 @@ public class YogaOccurrencesResponse {
     private String buyerFullName;
     private String productName;
     private java.math.BigDecimal dropInPrice;
+    /**
+     * ISO-8601 instant with offset at which the response was produced, in
+     * the yoga schedule zone. The frontend calibrates its own clock against
+     * this so class start boundaries age correctly regardless of the visitor's
+     * device timezone or clock drift.
+     */
+    private String serverNow;
+    /** IANA zone id the server used for schedule semantics. */
+    private String timeZone;
 
     public static YogaOccurrencesResponse of(List<YogaOccurrenceModel> items, boolean sellerView) {
         YogaOccurrencesResponse response = new YogaOccurrencesResponse();

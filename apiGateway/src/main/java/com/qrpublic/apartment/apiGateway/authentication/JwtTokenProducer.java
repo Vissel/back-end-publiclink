@@ -70,6 +70,7 @@ public class JwtTokenProducer {
     public String generateRefreshToken(String username) {
         return Jwts.builder()
                 .claim(FilterConstant.TOKEN_TYPE_CLAIM, FilterConstant.REFRESH_TOKEN_TYPE)
+                .setId(UUID.randomUUID().toString())
                 .setSubject(username)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + refreshExpiration))
@@ -176,20 +177,20 @@ public class JwtTokenProducer {
         return Mono.fromCallable(() -> {
             try {
                 Claims claims = extractAllClaims(token);
-                
+
                 // Check expiration
                 if (claims.getExpiration().before(new Date())) {
                     log.warn("Refresh token expired");
                     return false;
                 }
-                
+
                 // Check token type
                 String tokenType = claims.get(FilterConstant.TOKEN_TYPE_CLAIM, String.class);
                 if (!FilterConstant.REFRESH_TOKEN_TYPE.equals(tokenType)) {
                     log.warn("Invalid token type for refresh: {}", tokenType);
                     return false;
                 }
-                
+
                 return true;
             } catch (Exception e) {
                 log.error("Refresh token validation failed: {}", e.getMessage());
@@ -208,18 +209,18 @@ public class JwtTokenProducer {
         return Mono.fromCallable(() -> {
             try {
                 Claims claims = extractAllClaims(token);
-                
+
                 // Validate token type
                 String tokenType = claims.get(FilterConstant.TOKEN_TYPE_CLAIM, String.class);
                 if (!FilterConstant.REFRESH_TOKEN_TYPE.equals(tokenType)) {
                     throw new JwtException("Invalid token type: expected refresh token");
                 }
-                
+
                 String username = claims.getSubject();
                 if (username == null || username.isBlank()) {
                     throw new JwtException("Username claim not found in refresh token");
                 }
-                
+
                 return username;
             } catch (JwtException e) {
                 throw e;

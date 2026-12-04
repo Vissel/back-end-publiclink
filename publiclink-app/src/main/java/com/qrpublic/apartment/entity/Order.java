@@ -28,6 +28,15 @@ public class Order {
 
 	private String buyerName;
 
+	/**
+	 * Validated username of the caller who placed the order, captured from the
+	 * gateway-forwarded identity header only when the buyer is authenticated
+	 * AND not the environment owner. Owner-entered walk-ins and legacy rows
+	 * stay NULL; never backfill by matching buyerName.
+	 */
+	@jakarta.persistence.Column(name = "buyer_username", length = 50)
+	private String buyerUsername;
+
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "env_id", nullable = false)
 	private SaleEnvironment saleEnvironment;

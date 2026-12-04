@@ -76,4 +76,34 @@ public class YogaBooking {
 
     @Column(name = "updated_at")
     private Timestamp updatedAt;
+
+    /**
+     * SHA-256 hex of the single-use guest confirmation capability. The raw
+     * value is returned only from the booking-creation response and never
+     * persisted, so a leaked row cannot be replayed. Null for authenticated
+     * bookings and PLAN-mode bookings, which need no capability.
+     */
+    @Column(name = "payment_confirm_hash", length = 64)
+    private String paymentConfirmHash;
+
+    @Column(name = "payment_confirm_expires_at")
+    private Timestamp paymentConfirmExpiresAt;
+
+    @Column(name = "payment_confirm_consumed_at")
+    private Timestamp paymentConfirmConsumedAt;
+
+    /** When the paid flag was flipped and by whom (buyer self-report or seller). */
+    @Column(name = "paid_confirmed_at")
+    private Timestamp paidConfirmedAt;
+
+    @Column(name = "paid_confirmed_by", length = 64)
+    private String paidConfirmedBy;
+
+    /**
+     * Generated column maintained by MySQL: non-null only while status is
+     * BOOKED and buyer_username is set, so cancelled rows do not collide with
+     * a fresh rebooking by the same account. Never written from Java.
+     */
+    @Column(name = "active_unique_key", insertable = false, updatable = false)
+    private String activeUniqueKey;
 }

@@ -191,7 +191,15 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                 : null);
         response.setNotStartedYet(saleEnvironment.getWillStartedAt() != null && saleEnvironment.getWillStartedAt()
                 .after(new java.sql.Timestamp(coreTimezoneService.getNow().getTime())));
-        response.setListOrder(toOrderDTOs(orders, saleEnvironment.getPublicLink()));
+        // The order list is only returned to the seller/admin so a buyer
+        // cannot read other buyers' names/notes off a public link. The
+        // frontend's OrdersManageTable already gates rendering on canManageOrders,
+        // and availableAmount is computed server-side from the orders list
+        // independently of this field. Personal purchase history goes through
+        // the new /api/v1/bookings/history endpoint.
+        if (isValidSellerView) {
+            response.setListOrder(toOrderDTOs(orders, saleEnvironment.getPublicLink()));
+        }
         response.setListProduct(toProductDTOs(products));
         response.setAvailableAmount(calculateAvailableAmount(products, orders));
         response.setProductType(products.isEmpty() || products.get(0).getProductType() == null

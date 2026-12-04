@@ -126,8 +126,8 @@ public class YogaBookingDomain {
                 : coreYogaBookingService.findOpenByBuyerInRange(env.getEnvId(), callerUsername, effectiveFrom,
                         effectiveTo);
 
-        LocalDate today = yogaEnvAccess.dbToday();
-        LocalTime nowTime = yogaEnvAccess.dbNowTime();
+        LocalDate today = yogaEnvAccess.scheduleToday();
+        LocalTime nowTime = yogaEnvAccess.scheduleNowTime();
 
         List<YogaOccurrenceModel> occurrences = new ArrayList<>();
         for (YogaClassModel yogaClass : classes) {
@@ -138,8 +138,14 @@ public class YogaBookingDomain {
                 String key = yogaClass.getClassCode() + "|" + date;
                 int booked = bookedCounts.getOrDefault(key, 0);
                 int remaining = Math.max(0, yogaClass.getCapacity() - booked);
+                // Schedule semantics pinned to Asia/Ho_Chi_Minh: an occurrence
+                // is past the moment its start time has passed, not its end.
+                // A class that started earlier today is no longer bookable.
                 boolean past = date.isBefore(today)
                         || (date.isEqual(today) && !LocalTime.parse(yogaClass.getStartTime()).isAfter(nowTime));
+                java.time.Instant startInstant = yogaEnvAccess.occurrenceStart(date, yogaClass.getStartTime());
+                String startsAt = startInstant == null ? null
+                        : startInstant.atZone(YogaEnvAccess.SCHEDULE_ZONE).toString();
                 YogaBookingModel mine = myBookings.get(key);
                 occurrences.add(YogaOccurrenceModel.builder()
                         .classCode(yogaClass.getClassCode())
@@ -153,6 +159,7 @@ public class YogaBookingDomain {
                         .booked(booked)
                         .remaining(remaining)
                         .past(past)
+                        .startsAt(startsAt)
                         .myBookingCode(mine != null ? mine.getBookingCode() : null)
                         .myPaymentMode(mine != null ? mine.getPaymentMode() : null)
                         .build());
@@ -177,8 +184,18 @@ public class YogaBookingDomain {
         if (date == null) {
             throw new ApplicationException("A booking date is required.", 400);
         }
-        if (date.isBefore(yogaEnvAccess.dbToday())) {
+        if (date.isBefore(yogaEnvAccess.scheduleToday())) {
             throw new ApplicationException("Cannot book a class in the past.", 400);
+        }
+        // Reject bookings whose occurrence has already started, evaluated in
+        // the yoga schedule zone. The frontend's stale tab or a direct API
+        // call must never sell a seat in a class already under way.
+        YogaClassModel yogaClass = coreYogaClassService.findByCode(classCode);
+        if (!env.getEnvId().equals(yogaClass.getEnvId())) {
+            throw new ApplicationException("Class does not belong to this page.", 403);
+        }
+        if (yogaEnvAccess.hasStarted(date, yogaClass.getStartTime())) {
+            throw new ApplicationException("Cannot book a class that has already started.", 400);
         }
         // The calendar already hides dates outside the paid window; booking one
         // anyway (stale tab, direct API call) would sell a class the plan no
@@ -218,14 +235,19 @@ public class YogaBookingDomain {
                 resolvedName = plan.getBuyerName();
                 mode = MODE_PLAN;
             } else {
-                // anonymous walk-in, or a plan buyer explicitly paying per visit
-                if (buyerName == null || buyerName.isBlank()) {
-                    if (callerUsername != null && !callerUsername.isBlank() && plan == null) {
-                        buyerUsername = callerUsername;
+                // anonymous walk-in, or a plan buyer explicitly paying per visit.
+                // Always bind the authenticated caller as the booking owner,
+                // regardless of whether a display name was supplied. Only a
+                // truly anonymous visitor (no caller username) falls back to
+                // the walk-in name. Historical bug: supplying a name dropped
+                // the username, so the buyer's own history never saw it.
+                if (callerUsername != null && !callerUsername.isBlank()) {
+                    buyerUsername = callerUsername;
+                    if (resolvedName == null || resolvedName.isBlank()) {
                         resolvedName = callerUsername;
-                    } else {
-                        assertName(buyerName);
                     }
+                } else {
+                    assertName(buyerName);
                 }
                 mode = MODE_PAYG;
             }
@@ -258,8 +280,14 @@ public class YogaBookingDomain {
         if (!callerIsSeller && !ownBooking) {
             throw new ApplicationException("This booking belongs to another buyer.", 403);
         }
+        // Bind the booking to the environment before mutating: a caller who
+        // guesses a bookingCode from another page must not cancel it.
+        YogaClassModel yogaClass = coreYogaClassService.findByCode(booking.getClassCode());
+        if (!env.getEnvId().equals(yogaClass.getEnvId())) {
+            throw new ApplicationException("Booking does not belong to this page.", 403);
+        }
         LocalDate date = LocalDate.parse(booking.getDate());
-        if (date.isBefore(yogaEnvAccess.dbToday())) {
+        if (date.isBefore(yogaEnvAccess.scheduleToday())) {
             throw new ApplicationException("Cannot cancel a class that already happened.", 400);
         }
 
@@ -279,7 +307,7 @@ public class YogaBookingDomain {
             LocalDate from, LocalDate to) {
         YogaEnvModel env = yogaEnvAccess.resolveForSeller(token, sellerUsername);
         if (from == null || to == null) {
-            LocalDate today = yogaEnvAccess.dbToday();
+            LocalDate today = yogaEnvAccess.scheduleToday();
             from = today.minusDays(31);
             to = today.plusDays(31);
         }
@@ -324,7 +352,7 @@ public class YogaBookingDomain {
         if (callerUsername == null || callerUsername.isBlank()) {
             return List.of();
         }
-        LocalDate today = yogaEnvAccess.dbToday();
+        LocalDate today = yogaEnvAccess.scheduleToday();
         return coreYogaBookingService.findByEnvAndRange(env.getEnvId(), today.minusDays(7), today.plusDays(92))
                 .stream()
                 .filter(b -> callerUsername.equals(b.getBuyerUsername()))

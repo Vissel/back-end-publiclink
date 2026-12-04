@@ -13,11 +13,11 @@ public interface OrderService {
 
     OrderDTO addNewOrder(SaleEnvironment environment, OrderDTO requestOrderDTO);
 
-    boolean setDelivery(SetDeliverRequest setDeliverRequest);
+    boolean setDelivery(SetDeliverRequest setDeliverRequest, String callerUsername);
 
-    boolean setGetMoney(GetMoneyRequest getMoneyRequest);
+    boolean setGetMoney(GetMoneyRequest getMoneyRequest, String callerUsername);
 
-    boolean setSellerNote(SellerNoteRequest request);
+    boolean setSellerNote(SellerNoteRequest request, String callerUsername);
 
-    Result<AddOrderResponse> addOrder(AddOrderRequest request);
+    Result<AddOrderResponse> addOrder(AddOrderRequest request, String callerUsername);
 }

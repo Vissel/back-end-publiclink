@@ -83,16 +83,22 @@ public class AuthenticationController {
      * Refresh access token using refresh token
      * Banking security: Implements token rotation (one-time use refresh tokens)
      *
+     * <p>
+     * RefreshTokenService throws BusinessException with a precise ErrorCode
+     * (INVALID_REFRESH_TOKEN → 401, ACCOUNT_DISABLED → 403, REFRESH_TOKEN_FAILED →
+     * 500).
+     * GlobalExceptionHandler maps them to the correct HTTP status; swallowing every
+     * failure into a bare 401 made transient outages indistinguishable from expired
+     * credentials, so the frontend could not tell "log in again" from "retry
+     * later".
+     *
      * @param request Refresh token request
-     * @return New access and refresh token pair
+     * @return New access and refresh token pair, or a classified error
      */
     @PostMapping("/refresh")
     public Mono<ResponseEntity<RefreshTokenResponse>> refreshToken(@RequestBody RefreshTokenRequest request) {
         return authenticationService.refreshAccessToken(request)
-                .map(ResponseEntity::ok)
-                .onErrorResume(e -> {
-                    return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
-                });
+                .map(ResponseEntity::ok);
     }
 
     /**

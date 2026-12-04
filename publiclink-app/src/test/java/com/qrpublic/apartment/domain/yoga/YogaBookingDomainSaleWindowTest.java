@@ -120,8 +120,8 @@ class YogaBookingDomainSaleWindowTest {
         stubReadWindow();
         when(coreYogaBookingService.countBookedByEnvRange("env-1", LocalDate.of(2026, 11, 27), SALE_END))
                 .thenReturn(Map.of());
-        when(yogaEnvAccess.dbToday()).thenReturn(TODAY);
-        when(yogaEnvAccess.dbNowTime()).thenReturn(LocalTime.of(10, 0));
+        when(yogaEnvAccess.scheduleToday()).thenReturn(TODAY);
+        when(yogaEnvAccess.scheduleNowTime()).thenReturn(LocalTime.of(10, 0));
 
         List<YogaOccurrenceModel> items = domain.calendar("token", LocalDate.of(2026, 11, 27), null);
 
@@ -145,8 +145,8 @@ class YogaBookingDomainSaleWindowTest {
         stubReadWindow();
         when(coreYogaBookingService.countBookedByEnvRange("env-1", LocalDate.of(2026, 11, 23),
                 LocalDate.of(2026, 11, 29))).thenReturn(Map.of());
-        when(yogaEnvAccess.dbToday()).thenReturn(TODAY);
-        when(yogaEnvAccess.dbNowTime()).thenReturn(LocalTime.of(10, 0));
+        when(yogaEnvAccess.scheduleToday()).thenReturn(TODAY);
+        when(yogaEnvAccess.scheduleNowTime()).thenReturn(LocalTime.of(10, 0));
 
         List<YogaOccurrenceModel> items = domain.calendar("token", LocalDate.of(2026, 11, 23), "seller01");
 
@@ -168,8 +168,9 @@ class YogaBookingDomainSaleWindowTest {
     @Test
     void bookingADateAfterTheSaleWindowIsRefused() {
         when(yogaEnvAccess.resolveForBooking("token")).thenReturn(environment());
-        when(yogaEnvAccess.dbToday()).thenReturn(TODAY);
+        when(yogaEnvAccess.scheduleToday()).thenReturn(TODAY);
         when(yogaEnvAccess.dbDateOf(END_MILLIS)).thenReturn(SALE_END);
+        when(coreYogaClassService.findByCode("class-mon")).thenReturn(mondayClass());
 
         assertThatThrownBy(() -> domain.book("token", "class-mon", LocalDate.of(2026, 12, 7),
                 "Walk-in", null, null, null, false))
@@ -180,8 +181,9 @@ class YogaBookingDomainSaleWindowTest {
     @Test
     void bookingInsideTheWindowStillReachesTheBookingService() {
         when(yogaEnvAccess.resolveForBooking("token")).thenReturn(environment());
-        when(yogaEnvAccess.dbToday()).thenReturn(TODAY);
+        when(yogaEnvAccess.scheduleToday()).thenReturn(TODAY);
         when(yogaEnvAccess.dbDateOf(END_MILLIS)).thenReturn(SALE_END);
+        when(coreYogaClassService.findByCode("class-mon")).thenReturn(mondayClass());
         YogaBookingModel saved = YogaBookingModel.builder().bookingCode("booking-1").build();
         when(coreYogaBookingService.book("class-mon", SALE_END, null, "Walk-in", null,
                 YogaBookingDomain.MODE_PAYG, null, null)).thenReturn(saved);

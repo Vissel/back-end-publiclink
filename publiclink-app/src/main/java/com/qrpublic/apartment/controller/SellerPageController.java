@@ -175,24 +175,27 @@ public class SellerPageController {
     }
 
     @PostMapping("/order/delivery")
-    public Mono<Boolean> setDelivery(@RequestBody @Valid SetDeliverRequest request) {
-        return Mono.fromCallable(() -> {
-            return orderService.setDelivery(request);
-        }).subscribeOn(Schedulers.boundedElastic());
+    public Mono<Boolean> setDelivery(
+            @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String caller,
+            @RequestBody @Valid SetDeliverRequest request) {
+        return Mono.fromCallable(() -> orderService.setDelivery(request, caller))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping("/order/getmoney")
-    public Mono<Boolean> setGetMoney(@RequestBody @Valid GetMoneyRequest request) {
-        return Mono.fromCallable(() -> {
-            return orderService.setGetMoney(request);
-        }).subscribeOn(Schedulers.boundedElastic());
+    public Mono<Boolean> setGetMoney(
+            @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String caller,
+            @RequestBody @Valid GetMoneyRequest request) {
+        return Mono.fromCallable(() -> orderService.setGetMoney(request, caller))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping("/order/note")
-    public Mono<Boolean> setSellerNote(@RequestBody @Valid SellerNoteRequest request) {
-        return Mono.fromCallable(() -> {
-            return orderService.setSellerNote(request);
-        }).subscribeOn(Schedulers.boundedElastic());
+    public Mono<Boolean> setSellerNote(
+            @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String caller,
+            @RequestBody @Valid SellerNoteRequest request) {
+        return Mono.fromCallable(() -> orderService.setSellerNote(request, caller))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     // ─── Notification Endpoints ────────────────────────────────────────────────

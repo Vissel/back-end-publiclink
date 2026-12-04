@@ -51,6 +51,9 @@ public class OrderImpl implements OrderService {
     @Autowired
     com.qrpublic.apartment.core.service.CoreTimezoneService coreTimezoneService;
 
+    @Autowired
+    com.qrpublic.apartment.service.CallerRoleService callerRoleService;
+
     private final TransactionTemplate transactionTemplate;
 
     public OrderImpl(PlatformTransactionManager transactionManager) {
@@ -79,9 +82,10 @@ public class OrderImpl implements OrderService {
 
     @Override
     @Transactional
-    public boolean setDelivery(SetDeliverRequest setDeliverRequest) {
+    public boolean setDelivery(SetDeliverRequest setDeliverRequest, String callerUsername) {
         Optional<Order> order = orderRepo.findById(setDeliverRequest.getOrderId());
         if (order.isPresent()) {
+            assertOrderOwnership(order.get(), callerUsername);
             order.get().setDelivered(setDeliverRequest.getDelivered());
             return orderRepo.save(order.get()).isDelivered();
         }
@@ -90,9 +94,10 @@ public class OrderImpl implements OrderService {
 
     @Override
     @Transactional
-    public boolean setGetMoney(GetMoneyRequest getMoneyRequest) {
+    public boolean setGetMoney(GetMoneyRequest getMoneyRequest, String callerUsername) {
         Optional<Order> order = orderRepo.findById(getMoneyRequest.getOrderId());
         if (order.isPresent()) {
+            assertOrderOwnership(order.get(), callerUsername);
             order.get().setGetMoney(getMoneyRequest.getGetMoney());
             return orderRepo.save(order.get()).isGetMoney();
         }
@@ -101,17 +106,36 @@ public class OrderImpl implements OrderService {
 
     @Override
     @Transactional
-    public boolean setSellerNote(SellerNoteRequest request) {
+    public boolean setSellerNote(SellerNoteRequest request, String callerUsername) {
         Optional<Order> findOrder = orderRepo.findById(request.getOrderId());
         if (findOrder.isPresent()) {
+            assertOrderOwnership(findOrder.get(), callerUsername);
             findOrder.get().setSellerNote(request.getSellerNote());
-            return orderRepo.save(findOrder.get()).getSellerNote().equals(request.getSellerNote());
+            return findOrder.get().getSellerNote().equals(request.getSellerNote());
         }
         return false;
     }
 
+    /**
+     * The caller must own the environment the order belongs to, or be an admin
+     * acting for the owner. Without this check any authenticated seller could
+     * flip another seller's paid/delivered/note fields by guessing an orderId.
+     */
+    private void assertOrderOwnership(Order order, String callerUsername) {
+        if (callerUsername == null || callerUsername.isBlank()) {
+            throw new ApplicationException("Caller identity missing.", 401);
+        }
+        String owner = order.getSaleEnvironment() != null
+                && order.getSaleEnvironment().getRequest() != null
+                        ? order.getSaleEnvironment().getRequest().getSellerName()
+                        : null;
+        if (!callerRoleService.isOwnerOrAdmin(callerUsername, owner)) {
+            throw new ApplicationException("Order does not belong to this seller.", 403);
+        }
+    }
+
     @Override
-    public Result<AddOrderResponse> addOrder(AddOrderRequest request) {
+    public Result<AddOrderResponse> addOrder(AddOrderRequest request, String callerUsername) {
         return publicLinkServiceTemplate.execute(new ProcessCallback<AddOrderRequest, AddOrderResponse>() {
             @Override
             public AddOrderRequest getRequest() {
@@ -177,9 +201,18 @@ public class OrderImpl implements OrderService {
                         throw new ApplicationException("No products available", 400);
                     }
 
-                    // 5. Create the order
+                    // 5. Create the order. When the caller is authenticated and
+                    // not the environment owner, bind their username so the
+                    // purchase appears in their own history. Owner-entered
+                    // walk-ins stay NULL -- a matching buyerName is not proof
+                    // of identity, so historical rows are never backfilled.
                     Order order = new Order();
                     order.setBuyerName(req.getBuyerName());
+                    String sellerOwner = env.getRequest() != null ? env.getRequest().getSellerName() : null;
+                    if (callerUsername != null && !callerUsername.isBlank()
+                            && !callerUsername.equals(sellerOwner)) {
+                        order.setBuyerUsername(callerUsername);
+                    }
                     order.setAmount(req.getAmount());
                     order.setUnit(req.getUnit());
                     order.setNote(req.getNote());

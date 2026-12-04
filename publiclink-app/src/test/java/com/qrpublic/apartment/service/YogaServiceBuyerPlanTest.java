@@ -19,6 +19,8 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,6 +85,8 @@ class YogaServiceBuyerPlanTest {
         when(yogaBookingDomain.calendar("token", LocalDate.of(2026, 11, 28), "buyer01"))
                 .thenReturn(List.of());
         when(yogaEnvAccess.resolveForRead("token")).thenReturn(environment());
+        when(yogaEnvAccess.scheduleNow())
+                .thenReturn(ZonedDateTime.of(2026, 11, 28, 10, 0, 0, 0, ZoneId.of("Asia/Ho_Chi_Minh")));
         when(coreSellerPaymentPlanService.findByEnvAndBuyer("env-1", "buyer01"))
                 .thenReturn(countdownPlan());
 
@@ -101,6 +105,8 @@ class YogaServiceBuyerPlanTest {
         when(yogaBookingDomain.calendar("token", LocalDate.of(2026, 11, 28), "seller01"))
                 .thenReturn(List.of());
         when(yogaEnvAccess.resolveForRead("token")).thenReturn(environment());
+        when(yogaEnvAccess.scheduleNow())
+                .thenReturn(ZonedDateTime.of(2026, 11, 28, 10, 0, 0, 0, ZoneId.of("Asia/Ho_Chi_Minh")));
         when(callerRoleService.isOwnerOrAdmin("seller01", "seller01")).thenReturn(true);
 
         Result<YogaOccurrencesResponse> result = service.calendar(request, "seller01");

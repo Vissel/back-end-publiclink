@@ -213,6 +213,28 @@ public class CoreUserService {
         userRepo.save(existingUser);
     }
 
+    /**
+     * Admin edit of an account's contact details from the user-management screen.
+     *
+     * <p>
+     * Kept apart from {@link #updateProfile} on purpose: that one is the
+     * account holder's own write and may only ADD an email, so nobody can move an
+     * address that has already been used to identify them. An administrator is a
+     * different actor and may correct a mistyped address, so this variant writes a
+     * supplied email outright. A blank value still leaves it alone rather than
+     * wiping a contact the admin did not mean to clear.
+     */
+    @Transactional
+    public void updateContactDetailsByAdmin(User existingUser, String name, String email) {
+        if (name != null && !name.isBlank()) {
+            existingUser.setName(name.trim());
+        }
+        if (email != null && !email.isBlank()) {
+            existingUser.setEmail(email.trim());
+        }
+        userRepo.save(existingUser);
+    }
+
     @Transactional
     public void updateSellerTokenById(String id) {
         User user = userRepo.getUserForUpdate(id);

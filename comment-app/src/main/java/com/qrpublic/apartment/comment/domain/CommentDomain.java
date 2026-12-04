@@ -30,8 +30,8 @@ import java.util.UUID;
  * Ordering rules implemented here:
  * - Newest first at the top level: roots are listed by last_activity_at DESC.
  * - A reply lifts its WHOLE tree: posting any reply refreshes the root's
- *   last_activity_at (CommentRepository.bumpRoot), so the thread — including
- *   every deeper sub-reply — moves to the top as one unit.
+ * last_activity_at (CommentRepository.bumpRoot), so the thread — including
+ * every deeper sub-reply — moves to the top as one unit.
  * - Inside a thread replies are chronological (oldest first), like a chat.
  *
  * Identity: the author is the gateway-forwarded X-User-ID, never a body field.
@@ -52,13 +52,13 @@ public class CommentDomain {
     private CommentAttachmentDomain attachmentDomain;
 
     @Autowired
+    private CommentAttachmentPolicy attachmentPolicy;
+
+    @Autowired
     private AuthorProfileDomain authorProfileDomain;
 
     @Value("${comment.max-content-length:5000}")
     private int maxContentLength;
-
-    @Value("${comment.max-attachments:4}")
-    private int maxAttachments;
 
     // ------------------------------------------------------------------ listing
 
@@ -90,7 +90,9 @@ public class CommentDomain {
         Map<Long, Long> counts = coreCommentService.replyCounts(rootIds);
         Map<Long, List<CommentEntity>> previewsByRoot = groupPreviews(coreCommentService.previewReplies(rootIds));
         List<CommentEntity> previewRows = previewsByRoot.values().stream().flatMap(List::stream).toList();
-        ParentIndex parents = indexParents(previewRows);
+        List<CommentEntity> visibleRows = new ArrayList<>(roots);
+        visibleRows.addAll(previewRows);
+        ParentIndex parents = indexParents(visibleRows);
 
         List<CommentView> items = new ArrayList<>(roots.size());
         for (CommentEntity root : roots) {
@@ -155,9 +157,9 @@ public class CommentDomain {
         if (content.length() > maxContentLength) {
             throw new ApplicationException("Comment is longer than " + maxContentLength + " characters.", 400);
         }
-        if (hasUploads && uploads.size() > maxAttachments) {
-            throw new ApplicationException("At most " + maxAttachments + " attachments per comment.", 400);
-        }
+        // Aggregate rule (<=3 files, <=1 MB combined) re-checked here: the domain
+        // is the last gate before any byte is written to disk.
+        attachmentPolicy.validateAggregate(uploads);
 
         List<AttachmentModel> stored = hasUploads
                 ? uploads.stream()
@@ -208,13 +210,10 @@ public class CommentDomain {
         log.info("Comment {} posted on {}#{} by {} (reply={})",
                 saved.getUuid(), targetType, targetId, authorUsername, parent != null);
 
-        CommentView view = toView(saved, ParentIndex.EMPTY);
+        CommentView view = toView(saved, indexParents(List.of(saved)));
         view.setParentUuid(parent == null ? null : parent.getUuid());
         view.setReplyCount(0);
         view.setAttachments(attachmentViews(rows));
-        if (parent != null) {
-            view.setReplyToName(parent.getAuthorDisplayName());
-        }
         return view;
     }
 
@@ -235,7 +234,8 @@ public class CommentDomain {
         }
         entity.setContent(content);
         entity.setEditedAt(new Timestamp(System.currentTimeMillis()));
-        return toView(coreCommentService.save(entity), ParentIndex.EMPTY);
+        CommentEntity saved = coreCommentService.save(entity);
+        return toView(saved, indexParents(List.of(saved)));
     }
 
     /**
@@ -307,21 +307,35 @@ public class CommentDomain {
                 parentIds.add(comment.getParentId());
             }
         }
-        if (parentIds.isEmpty()) {
-            return ParentIndex.EMPTY;
-        }
+        List<CommentEntity> parentRows = parentIds.isEmpty() ? List.of()
+                : coreCommentService.findByIds(new ArrayList<>(parentIds));
+        List<String> usernames = new ArrayList<>();
+        comments.forEach(comment -> usernames.add(comment.getAuthorUsername()));
+        parentRows.forEach(parent -> usernames.add(parent.getAuthorUsername()));
+        Map<String, String> authorNames = authorProfileDomain.resolveDisplayNames(usernames);
         Map<Long, String> uuids = new HashMap<>();
         Map<Long, String> names = new HashMap<>();
-        for (CommentEntity parent : coreCommentService.findByIds(new ArrayList<>(parentIds))) {
+        for (CommentEntity parent : parentRows) {
             uuids.put(parent.getId(), parent.getUuid());
-            names.put(parent.getId(), parent.getAuthorDisplayName());
+            names.put(parent.getId(), displayName(parent, authorNames));
         }
-        return new ParentIndex(uuids, names);
+        return new ParentIndex(uuids, names, authorNames);
     }
 
     /** parent id -> parent uuid / author name, resolved in one batch. */
-    private record ParentIndex(Map<Long, String> uuids, Map<Long, String> names) {
-        private static final ParentIndex EMPTY = new ParentIndex(Map.of(), Map.of());
+    private record ParentIndex(Map<Long, String> uuids, Map<Long, String> names,
+            Map<String, String> authorNames) {
+    }
+
+    private static String displayName(CommentEntity entity, Map<String, String> authorNames) {
+        String username = entity.getAuthorUsername();
+        String current = authorNames.get(username);
+        if (current != null && !current.isBlank() && !current.equals(username)) {
+            return current;
+        }
+        // Keep a known snapshot if a profile service is temporarily unavailable.
+        String snapshot = entity.getAuthorDisplayName();
+        return snapshot == null || snapshot.isBlank() ? username : snapshot.trim();
     }
 
     /** Loads and sets attachments on views whose rows were just listed. */
@@ -372,7 +386,7 @@ public class CommentDomain {
         view.setTargetType(entity.getTargetType());
         view.setTargetId(entity.getTargetId());
         view.setAuthorUsername(entity.getAuthorUsername());
-        view.setAuthorDisplayName(entity.getAuthorDisplayName());
+        view.setAuthorDisplayName(displayName(entity, parents.authorNames()));
         view.setContent(entity.getContent());
         view.setDeleted(entity.isDeleted());
         view.setCreatedAt(entity.getCreatedAt());

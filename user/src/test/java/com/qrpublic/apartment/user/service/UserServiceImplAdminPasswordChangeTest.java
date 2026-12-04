@@ -5,11 +5,13 @@ import com.qrpublic.apartment.adapter.user.request.SuperAdminResetPasswordReques
 import com.qrpublic.apartment.adapter.user.response.SuperAdminPassChangeResponse;
 import com.qrpublic.apartment.adapter.user.response.SuperAdminResetPasswordResponse;
 import com.qrpublic.apartment.user.entity.UserEntity;
+import com.qrpublic.apartment.user.entity.UserRoleEntity;
 import com.qrpublic.apartment.user.mail.MailMessageRequest;
 import com.qrpublic.apartment.user.mail.MailSendResult;
 import com.qrpublic.apartment.user.mail.MailSenderService;
 import com.qrpublic.apartment.user.mail.MailTemplates;
 import com.qrpublic.apartment.user.repository.UserEntityRepository;
+import com.qrpublic.apartment.user.repository.UserRoleRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,6 +22,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,6 +52,7 @@ import static org.mockito.Mockito.when;
 class UserServiceImplAdminPasswordChangeTest {
 
     private static final String USERNAME = "admin";
+    private static final String USER_ID = "user-id-1";
     private static final String SELLER = "seller01";
     private static final String RECIPIENT = "jellyNg0701@proton.me";
     private static final String MASKED = "je*********@proton.me";
@@ -70,6 +74,8 @@ class UserServiceImplAdminPasswordChangeTest {
     private AdminPassChangeTicketStore ticketStore;
     @Mock
     private PlatformTransactionManager transactionManager;
+    @Mock
+    private UserRoleRepository userRoleRepository;
 
     private UserServiceImpl service;
 
@@ -89,6 +95,12 @@ class UserServiceImplAdminPasswordChangeTest {
         ReflectionTestUtils.setField(service, "otpRecipient", RECIPIENT);
         ReflectionTestUtils.setField(service, "otpReplyTo", "");
         ReflectionTestUtils.setField(service, "allowedRolesCsv", "Admin,Badminton_Admin");
+        // A real role service over a mocked grant repository: the admin gate now
+        // reads the whole role set, and stubbing the service would have hidden the
+        // very lookup this class is about.
+        AccountRoleService accountRoleService = new AccountRoleService();
+        ReflectionTestUtils.setField(accountRoleService, "roleRepository", userRoleRepository);
+        ReflectionTestUtils.setField(service, "accountRoleService", accountRoleService);
     }
 
     /**
@@ -107,6 +119,7 @@ class UserServiceImplAdminPasswordChangeTest {
 
     private void storedAccount(String role) {
         UserEntity existing = new UserEntity();
+        existing.setUserId(USER_ID);
         existing.setUsername(USERNAME);
         existing.setPassword(STORED_HASH);
         existing.setRole(role);
@@ -231,6 +244,27 @@ class UserServiceImplAdminPasswordChangeTest {
 
         assertThat(result.getErrorCode()).isEqualTo(403);
         verify(mailSenderService, never()).sendBlocking(any());
+    }
+
+    /**
+     * Multi-role makes the primary column an incomplete answer.
+     *
+     * A seller who was granted Admin as a secondary role IS an administrator, and
+     * gating on {@code user_tbl.role} alone would refuse them this endpoint while
+     * the gateway still lets them through every admin route. The reverse case above
+     * is what keeps it from becoming a generic password writer.
+     */
+    @Test
+    void anAdminGrantedAsASecondaryRoleIsStillRecognised() {
+        mailAndTicketAreReady();
+        storedAccount("SELLER");
+        when(userRoleRepository.findByUserId(USER_ID))
+                .thenReturn(List.of(new UserRoleEntity(USER_ID, "Admin", "thachnnn")));
+
+        Result<SuperAdminPassChangeResponse> result = service.doRequestAdminPasswordChange(USERNAME);
+
+        assertThat(result.isSuccess()).isTrue();
+        verify(mailSenderService).sendBlocking(any());
     }
 
     @Test

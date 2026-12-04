@@ -23,13 +23,23 @@ import com.qrpublic.apartment.saleenv.response.ListEnvironmentResponse;
 import com.qrpublic.apartment.saleenv.response.ProductTitleResponse;
 import com.qrpublic.apartment.service.AdminService;
 import com.qrpublic.apartment.service.AdminUserService;
+import com.qrpublic.apartment.service.AdminUserManageService;
 import com.qrpublic.apartment.service.NotificationService;
 import com.qrpublic.apartment.service.PaymentPlanAdminService;
 import com.qrpublic.apartment.service.RequestService;
 import com.qrpublic.apartment.service.YogaAdminService;
 import com.qrpublic.apartment.template.ResponseEntityConvertor;
+import com.qrpublic.apartment.template.model.Result;
+import com.qrpublic.apartment.user.request.AdminAccountListRequest;
+import com.qrpublic.apartment.user.request.AdminAccountRemoveRequest;
+import com.qrpublic.apartment.user.request.AdminAccountStatusRequest;
+import com.qrpublic.apartment.user.request.AdminAccountUpdateRequest;
 import com.qrpublic.apartment.user.request.AdminCreateUserRequest;
+import com.qrpublic.apartment.user.request.AdminRoleRequest;
 import com.qrpublic.apartment.user.request.ListUserRequest;
+import com.qrpublic.apartment.user.response.AdminAccountListResponse;
+import com.qrpublic.apartment.user.response.AdminAccountRemoveResponse;
+import com.qrpublic.apartment.user.response.AdminAccountResponse;
 import com.qrpublic.apartment.user.response.AdminCreateUserResponse;
 import com.qrpublic.apartment.user.response.ListUserResponse;
 import com.qrpublic.apartment.yoga.request.ResetPasswordRequest;
@@ -44,6 +54,7 @@ import reactor.core.scheduler.Schedulers;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.List;
 import java.util.Map;
 
 @Slf4j
@@ -70,6 +81,9 @@ public class AdminController {
 
         @Autowired
         AdminUserService adminUserService;
+
+        @Autowired
+        AdminUserManageService adminUserManageService;
 
         @Autowired
         EnvironmentTransferDomain environmentTransferDomain;
@@ -258,5 +272,108 @@ public class AdminController {
                 return Mono.fromCallable(() -> adminUserService.createUser(request, adminUsername))
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
+        }
+
+        // ------------------------------------------------------- user management
+        //
+        // The account console. Everything here inherits the gateway's rule on
+        // /publiclink/admin/v1/**, so only an admin token reaches it; the acting
+        // admin is forwarded to the account service as the actor of every mutation,
+        // which is what lets that service refuse an admin editing themselves.
+        //
+        // These answers keep the Result envelope instead of a bare payload because a
+        // refusal here has a reason the admin must read - "last active
+        // administrator", "this is the account's only role" - and the bare-payload
+        // converter drops the message, leaving only a status code.
+
+        /** Role names the admin may grant, straight from the shared registry. */
+        @GetMapping("/userManage/roles")
+        public Mono<ResponseEntity<Result<List<String>>>> manageableRoles() {
+                return Mono.fromCallable(adminUserManageService::grantableRoles)
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /** One page of accounts with their complete role sets and business details. */
+        @PostMapping("/userManage/list")
+        public Mono<ResponseEntity<Result<AdminAccountListResponse>>> listAccounts(
+                        @RequestBody Pagination<AdminAccountListRequest> request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> adminUserManageService.listAccounts(request, adminUsername))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /**
+         * Grant one role to an account, leaving its other roles untouched. Adding
+         * WRITER to a seller is exactly this call, and it cannot cost them SELLER.
+         */
+        @PostMapping("/userManage/roles/add")
+        public Mono<ResponseEntity<Result<AdminAccountResponse>>> addAccountRole(
+                        @RequestBody AdminRoleRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> adminUserManageService.addRole(request, adminUsername))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /** Revoke one role, leaving every other grant in place. */
+        @PostMapping("/userManage/roles/revoke")
+        public Mono<ResponseEntity<Result<AdminAccountResponse>>> revokeAccountRole(
+                        @RequestBody AdminRoleRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> adminUserManageService.revokeRole(request, adminUsername))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /**
+         * Activate or deactivate. A deactivated account stops being able to sign in.
+         */
+        @PostMapping("/userManage/status")
+        public Mono<ResponseEntity<Result<AdminAccountResponse>>> setAccountStatus(
+                        @RequestBody AdminAccountStatusRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> adminUserManageService.setStatus(request, adminUsername))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /**
+         * Edit an account's display name and email. Roles and status are separate
+         * calls.
+         */
+        @PostMapping("/userManage/update")
+        public Mono<ResponseEntity<Result<AdminAccountResponse>>> updateAccount(
+                        @RequestBody AdminAccountUpdateRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> adminUserManageService.updateAccount(request, adminUsername))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /**
+         * Remove the sign-in identity. Business records stay, so sale history
+         * remains explainable; the response says whether a business row survives.
+         */
+        @PostMapping("/userManage/remove")
+        public Mono<ResponseEntity<Result<AdminAccountRemoveResponse>>> removeAccount(
+                        @RequestBody AdminAccountRemoveRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String adminUsername) {
+                return Mono.fromCallable(() -> adminUserManageService.removeAccount(request, adminUsername))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .map(this::respond);
+        }
+
+        /**
+         * Success is the envelope with its payload; a refusal keeps its own status so
+         * the dialog can branch on 403/409 while still showing the reason.
+         */
+        private <T> ResponseEntity<Result<T>> respond(Result<T> result) {
+                if (result.isSuccess()) {
+                        return ResponseEntity.ok(result);
+                }
+                int status = result.getErrorCode() > 0 ? result.getErrorCode() : 500;
+                return ResponseEntity.status(status).body(result);
         }
 }

@@ -29,8 +29,9 @@ class CommentAttachmentDomainTest {
     void setUp() {
         domain = new CommentAttachmentDomain();
         ReflectionTestUtils.setField(domain, "configuredUploadDir", uploadDir.toString());
-        ReflectionTestUtils.setField(domain, "maxImageBytes", 5L * 1024 * 1024);
-        ReflectionTestUtils.setField(domain, "maxFileBytes", 10L * 1024 * 1024);
+        // Combined comment cap is 1 MB; a single file is bounded by the same.
+        ReflectionTestUtils.setField(domain, "policy",
+                new CommentAttachmentPolicy(3, 1_000_000L, 65_536L, 8));
     }
 
     @Test

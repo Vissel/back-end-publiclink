@@ -110,7 +110,8 @@ class CommentDomainTest {
         inject(domain, "attachmentDomain", attachments);
         inject(domain, "authorProfileDomain", authors);
         inject(domain, "maxContentLength", 5000);
-        inject(domain, "maxAttachments", 4);
+        inject(domain, "attachmentPolicy",
+                new CommentAttachmentPolicy(3, 1_000_000L, 65_536L, 8));
     }
 
     // ------------------------------------------------------------------ bumping
@@ -168,9 +169,45 @@ class CommentDomainTest {
         assertEquals(1L, page.items().get(1).getReplyCount());
         CommentView preview = page.items().get(1).getPreviewReplies().get(0);
         assertEquals("child-of-newer", preview.getContent());
-        assertEquals("Nguyen Van A", preview.getReplyToName(), "the direct parent's author name drives 'replying to @name'");
+        assertEquals("Nguyen Van A", preview.getReplyToName(),
+                "the direct parent's author name drives 'replying to @name'");
         assertEquals(newer.getUuid(), preview.getParentUuid());
         assertNull(page.nextCursor(), "a partial page has no next cursor");
+    }
+
+    @Test
+    void historicalRootPreviewAndReplyPageUseFullNamesWithoutChangingIdentity() {
+        Timestamp now = new Timestamp(System.currentTimeMillis());
+        CommentEntity root = row(1L, null, 1L, now, "old-root");
+        root.setAuthorDisplayName("buyer1");
+        CommentEntity reply = row(2L, 1L, 1L, now, "old-reply");
+        reply.setAuthorUsername("buyer2");
+        reply.setAuthorDisplayName("buyer2");
+        when(authors.resolveDisplayNames(any())).thenReturn(Map.of(
+                "buyer1", "Nguyễn Văn An", "buyer2", "Trần Bình"));
+        when(core.findThreadReplies(1L, null, 10)).thenReturn(List.of(reply));
+
+        CommentView rootView = domain.listRoots(CommentTargetType.PRODUCT, "42", null, 10).items().get(0);
+        assertEquals("Nguyễn Văn An", rootView.getAuthorDisplayName());
+        assertEquals("buyer1", rootView.getAuthorUsername());
+        CommentView preview = rootView.getPreviewReplies().get(0);
+        assertEquals("Trần Bình", preview.getAuthorDisplayName());
+        assertEquals("Nguyễn Văn An", preview.getReplyToName());
+        CommentView pageReply = domain.listReplies(root.getUuid(), null, 10).get(0);
+        assertEquals("Trần Bình", pageReply.getAuthorDisplayName());
+        assertEquals("Nguyễn Văn An", pageReply.getReplyToName());
+        assertEquals("buyer1", root.getAuthorDisplayName(), "read enrichment does not rewrite stored history");
+        assertEquals(403, assertThrows(ApplicationException.class,
+                () -> domain.edit(root.getUuid(), "edited", "Nguyễn Văn An")).getErrorCode());
+        assertEquals("Nguyễn Văn An", domain.edit(root.getUuid(), "edited", "buyer1").getAuthorDisplayName());
+    }
+
+    @Test
+    void aProfileOutagePreservesAKnownFullNameSnapshot() {
+        row(1L, null, 1L, new Timestamp(System.currentTimeMillis()), "known-name");
+        when(authors.resolveDisplayNames(any())).thenReturn(Map.of("buyer1", "buyer1"));
+        assertEquals("Nguyen Van A", domain.listRoots(CommentTargetType.PRODUCT, "42", null, 10)
+                .items().get(0).getAuthorDisplayName());
     }
 
     // ------------------------------------------------------------------ writing
@@ -201,13 +238,43 @@ class CommentDomainTest {
     @Test
     void tooManyAttachmentsIsRefusedBeforeAnythingIsStored() {
         List<CommentUploadPayload> uploads = new ArrayList<>();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 4; i++) {
             uploads.add(new CommentUploadPayload(new byte[] { 1 }, "f" + i + ".png", "image/png"));
         }
         ApplicationException error = assertThrows(ApplicationException.class,
                 () -> domain.create(CommentTargetType.PRODUCT, "42", null, "spam", uploads, "buyer1"));
         assertEquals(400, error.getErrorCode());
         verify(attachments, never()).store(any(), any(), any());
+    }
+
+    @Test
+    void combinedBytesOverOneMegabyteAreRefusedBeforeAnythingIsStored() {
+        List<CommentUploadPayload> uploads = List.of(
+                new CommentUploadPayload(new byte[600_000], "a.png", "image/png"),
+                new CommentUploadPayload(new byte[400_001], "b.png", "image/png"));
+        ApplicationException error = assertThrows(ApplicationException.class,
+                () -> domain.create(CommentTargetType.PRODUCT, "42", null, "big", uploads, "buyer1"));
+        assertEquals(413, error.getErrorCode());
+        verify(attachments, never()).store(any(), any(), any());
+    }
+
+    @Test
+    void combinedUpToOneMegabyteAcrossThreeFilesIsStored() {
+        when(attachments.store(any(), any(), any())).thenAnswer(invocation -> {
+            AttachmentModel model = new AttachmentModel();
+            model.setKind(AttachmentKind.IMAGE);
+            model.setFileName(invocation.getArgument(1));
+            model.setMimeType("image/png");
+            model.setSizeBytes((long) ((byte[]) invocation.getArgument(0)).length);
+            model.setStorageKey("key.png");
+            return model;
+        });
+        List<CommentUploadPayload> uploads = List.of(
+                new CommentUploadPayload(new byte[500_000], "a.png", "image/png"),
+                new CommentUploadPayload(new byte[300_000], "b.png", "image/png"),
+                new CommentUploadPayload(new byte[200_000], "c.png", "image/png"));
+        CommentView view = domain.create(CommentTargetType.PRODUCT, "42", null, "fits", uploads, "buyer1");
+        assertEquals(3, view.getAttachments().size());
     }
 
     @Test

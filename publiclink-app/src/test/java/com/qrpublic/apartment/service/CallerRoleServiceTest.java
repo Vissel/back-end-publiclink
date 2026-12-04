@@ -11,6 +11,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
@@ -36,6 +38,15 @@ class CallerRoleServiceTest {
         FindUserResponse user = new FindUserResponse();
         user.setUserName("caller");
         user.setRole(role);
+        when(operatedUserClient.findUserByUsername(any(FindUserRequest.class)))
+                .thenReturn(Mono.just(user));
+    }
+
+    private void answerRoles(String primaryRole, String... roles) {
+        FindUserResponse user = new FindUserResponse();
+        user.setUserName("caller");
+        user.setRole(primaryRole);
+        user.setRoles(List.of(roles));
         when(operatedUserClient.findUserByUsername(any(FindUserRequest.class)))
                 .thenReturn(Mono.just(user));
     }
@@ -106,5 +117,62 @@ class CallerRoleServiceTest {
         assertThat(service.isOwnerOrAdmin("admin01", "seller01")).isTrue();
 
         verify(operatedUserClient, times(1)).findUserByUsername(any(FindUserRequest.class));
+    }
+
+    /**
+     * Multi-role made the single column an incomplete answer.
+     *
+     * An account can now be a seller that was granted Admin as a secondary role. If
+     * this only read {@code user_tbl.role}, that person would pass the gateway's
+     * admin
+     * routes and then be refused owner access to every seller page inside this
+     * service - admin-capable in one place and not in the other.
+     */
+    @Test
+    void anAdminRoleGrantedAlongsideSellerIsStillAnAdmin() {
+        answerRoles("SELLER", "SELLER", "WRITER", "Admin");
+
+        assertThat(service.isAdmin("user01")).isTrue();
+        assertThat(service.isOwnerOrAdmin("user01", "seller01")).isTrue();
+    }
+
+    @Test
+    void badmintonAdminCountsAsAnAdminJustAsTheGatewayDoes() {
+        answerRoles("Badminton_Admin", "Badminton_Admin", "WRITER");
+
+        assertThat(service.isAdmin("ba01")).isTrue();
+    }
+
+    @Test
+    void aSellerAndWriterWithoutAnAdminRoleIsStillNotAnAdmin() {
+        answerRoles("SELLER", "SELLER", "WRITER");
+
+        assertThat(service.isAdmin("user01")).isFalse();
+    }
+
+    /**
+     * The user-management screen calls this right after it changes a role, so the
+     * acting admin stops being judged on the answer from up to five minutes ago.
+     */
+    @Test
+    void evictingForcesTheNextCheckToReReadTheAccount() {
+        answerRoles("SELLER", "SELLER");
+        assertThat(service.isAdmin("user01")).isFalse();
+
+        answerRoles("SELLER", "SELLER", "Admin");
+        assertThat(service.isAdmin("user01")).isFalse();
+
+        service.evict("user01");
+
+        assertThat(service.isAdmin("user01")).isTrue();
+        verify(operatedUserClient, times(2)).findUserByUsername(any(FindUserRequest.class));
+    }
+
+    @Test
+    void evictingABlankNameIsHarmless() {
+        service.evict(null);
+        service.evict("  ");
+
+        verifyNoInteractions(operatedUserClient);
     }
 }

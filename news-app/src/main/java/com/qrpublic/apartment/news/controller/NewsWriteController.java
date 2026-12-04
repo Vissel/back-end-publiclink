@@ -29,8 +29,12 @@ import reactor.core.scheduler.Schedulers;
 
 /**
  * Authenticated write half of the news API: creating, editing and deleting a
- * post. These paths are NOT in the gateway permit-all list, so reaching them
- * already required a valid JWT; the author is taken ONLY from the
+ * post. These paths are NOT in the gateway permit-all list, and the gateway
+ * additionally restricts them to the Admin/WRITER authorities, so reaching them
+ * already required both a valid JWT and a role allowed to publish;
+ * {@link NewsAuthorisation} re-checks that role as a second layer. The author
+ * is
+ * taken ONLY from the
  * gateway-forwarded X-User-ID header (inbound values of that header are
  * stripped
  * by the gateway, so it cannot be forged) — never from the body.
@@ -61,13 +65,24 @@ public class NewsWriteController {
          * Posts a NEWS entry with 0..4 images. Plain form fields arrive as parts,
          * files as FileParts; every file is capped during read, then the image
          * domain re-validates kind, magic bytes and size.
+         *
+         * <p>
+         * The author needs the WRITER (or Admin) role. That is checked before a
+         * single upload byte is read, so an account that may not publish cannot make
+         * this service buffer eight megabytes per file just to be refused at the end.
          */
         @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
         public Mono<ResponseEntity<PostDTO>> create(
                         @RequestPart("title") String title,
                         @RequestPart(value = "body", required = false) String body,
                         @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
+                        @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles,
                         @RequestPart(value = "files", required = false) Flux<FilePart> files) {
+                try {
+                        NewsAuthorisation.requireAuthor(roles);
+                } catch (ApplicationException error) {
+                        return Mono.just(NewsImageHttp.error(error));
+                }
                 // flatMap keeps upload order (concurrency 1) and unwraps the read Mono.
                 Flux<ImageUploadPayload> reads = files == null
                                 ? Flux.empty()

@@ -1,5 +1,6 @@
 package com.qrpublic.apartment.apiGateway.gatewayConfig;
 
+import com.qrpublic.apartment.adapter.security.Role;
 import com.qrpublic.apartment.apiGateway.constant.FilterConstant;
 import com.qrpublic.apartment.apiGateway.filter.JwtAuthenticationWebFilter;
 import com.qrpublic.apartment.apiGateway.filter.RateLimitingWebFilter;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.http.HttpMessageConverters;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.UserDetailsRepositoryReactiveAuthenticationManager;
@@ -130,7 +132,7 @@ public class SecurityConfig {
                                                 // Server-side-only admin registration: admin roles only
                                                 // (authorities carry plain role strings, no ROLE_ prefix)
                                                 .pathMatchers("/api/v1/user/admin/internal/**")
-                                                .hasAnyAuthority("Admin", "Badminton_Admin")
+                                                .hasAnyAuthority(Role.adminAuthorities())
                                                 // Chat console push registration. Admin roles only,
                                                 // because chat-app's fan-out targets EVERY stored
                                                 // subscription without filtering by recipient: a
@@ -139,23 +141,38 @@ public class SecurityConfig {
                                                 // otherwise on the authenticated catch-all, which a
                                                 // seller's valid JWT would satisfy.
                                                 .pathMatchers("/chat/admin/v1/chat/push/**")
-                                                .hasAnyAuthority("Admin", "Badminton_Admin")
+                                                .hasAnyAuthority(Role.adminAuthorities())
                                                 // Payment plan administration and the environment/quota
                                                 // listing live under /admin/v1: sellers hold a valid JWT too,
                                                 // so the path has to be role-restricted here (publiclink-app
                                                 // runs with method security disabled)
                                                 .pathMatchers("/publiclink/admin/v1/**")
-                                                .hasAnyAuthority("Admin", "Badminton_Admin")
+                                                .hasAnyAuthority(Role.adminAuthorities())
                                                 // Guideline creation is the news module's only admin surface;
                                                 // same reasoning as above, the plain-user post routes stay on
                                                 // the authenticated catch-all.
                                                 .pathMatchers("/news/api/v1/admin/**")
-                                                .hasAnyAuthority("Admin", "Badminton_Admin")
+                                                .hasAnyAuthority(Role.adminAuthorities())
+                                                // Authoring a news post needs WRITER, or an admin role.
+                                                // Today any signed-in account could post, because this
+                                                // namespace only sat on the authenticated catch-all. Reads,
+                                                // votes and share counts are NOT here: they live under
+                                                // /news/api/v1/public/** above and stay open to anonymous
+                                                // visitors.
+                                                .pathMatchers("/news/api/v1/posts", "/news/api/v1/posts/**")
+                                                .hasAnyAuthority(Role.newsAuthorAuthorities())
                                                 // Own profile picture for the header account menu. Must be
                                                 // matched BEFORE the generic /api/v1/user/** permit-all rule
                                                 // below, which exists for the server-to-server user calls.
                                                 .pathMatchers("/api/v1/user/avatar")
                                                 .authenticated()
+                                                // Account administration (list, grant, revoke, activate,
+                                                // deactivate, edit, remove) is reached by publiclink-app
+                                                // server-to-server only. Left on the permit-all rule below it
+                                                // would be an unauthenticated privilege-escalation endpoint:
+                                                // anyone could grant themselves Admin.
+                                                .pathMatchers("/api/v1/user/manage/**")
+                                                .denyAll()
                                                 // Own-password change is called by publiclink-app
                                                 // server-to-server with the identity it already read from
                                                 // the JWT. Left on the permit-all rule below it would be a
@@ -166,6 +183,14 @@ public class SecurityConfig {
                                                 // by seller plan lists and buyer booking checks. It returns no
                                                 // credential material and is not a browser-facing endpoint.
                                                 .pathMatchers("/api/v1/user/passwordStatus")
+                                                .denyAll()
+                                                // PUT /api/v1/user/{username} writes role and is_active
+                                                // straight from the request body. Multi-role makes an
+                                                // unauthenticated write here a way to hand out any role in the
+                                                // registry, so the route is closed to the internet; the only
+                                                // caller, publiclink-app, reaches the service directly.
+                                                // Declared after /api/v1/user/avatar so that rule still wins.
+                                                .pathMatchers(HttpMethod.PUT, "/api/v1/user/*")
                                                 .denyAll()
                                                 .pathMatchers("/api/v1/user/**")
                                                 .permitAll()

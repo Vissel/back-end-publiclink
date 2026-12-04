@@ -53,7 +53,16 @@ public class NewsAdminController {
             @RequestPart("title") String title,
             @RequestPart(value = "body", required = false) String body,
             @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
+            @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles,
             @RequestPart(value = "files", required = false) Flux<FilePart> files) {
+        try {
+            // The route is already admin-restricted at the gateway; this is the
+            // same second layer the plain authoring route carries, checked before
+            // any upload byte is read.
+            NewsAuthorisation.requireAuthor(roles);
+        } catch (ApplicationException error) {
+            return Mono.just(NewsImageHttp.error(error));
+        }
         Flux<ImageUploadPayload> reads = files == null
                 ? Flux.empty()
                 : files.flatMap(file -> NewsImageHttp.readCapped(file, maxUploadBytes), 1);

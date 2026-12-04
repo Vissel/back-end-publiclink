@@ -8,10 +8,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -24,14 +29,15 @@ import java.util.Optional;
  * a slow or down profile service must never stop a comment from being posted,
  * so every lookup has a short timeout and a fallback:
  *
- * - Display name: publiclink-app /api/v1/account/self (the business row
- *   publiclink-db.user.name, the single display-name source of this
- *   application), falling back to the user service's full_name, then username.
- *   Admins have no business row, which is why the fallback exists.
+ * - Display name: publiclink-app /publiclink/api/v1/account/self (the business
+ * row
+ * publiclink-db.user.name, the single display-name source of this
+ * application), falling back to the user service's full_name, then username.
+ * Admins have no business row, which is why the fallback exists.
  * - Avatar: the user service GET /api/v1/user/avatar, called server-to-server
- *   with the forwarded identity header. The public avatar endpoint of this
- *   service reads the cached copy below, so no new public user-service route
- *   is ever needed.
+ * with the forwarded identity header. The public avatar endpoint of this
+ * service reads the cached copy below, so no new public user-service route
+ * is ever needed.
  *
  * Called from the service layer's bounded-elastic workers, never from the event
  * loop, so the bounded blocks below are safe.
@@ -44,6 +50,18 @@ public class AuthorProfileDomain {
 
     private final WebClient publiclinkClient;
     private final WebClient userClient;
+
+    // Public thread reads share a bounded, short-lived name cache. Username
+    // fallbacks expire quickly instead of persisting forever after an outage.
+    private final Map<String, CachedName> names = Collections.synchronizedMap(new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, CachedName> eldest) {
+            return size() > 1024;
+        }
+    });
+
+    private record CachedName(String value, long expiresAt) {
+    }
 
     @Value("${comment.avatar-cache-minutes:60}")
     private long cacheMinutes;
@@ -68,10 +86,12 @@ public class AuthorProfileDomain {
         String displayName = cached.map(CommentAuthorAvatarEntity::getFullName)
                 .filter(name -> !name.isBlank())
                 .orElse(null);
-        if (displayName == null) {
-            displayName = firstNonBlank(fetchBusinessName(username), fetchUserFullName(username), username);
+        if (displayName == null || displayName.equals(username) || cached.map(this::isStale).orElse(true)) {
+            String resolved = resolveDisplayName(username);
+            if (displayName == null || !username.equals(resolved)) {
+                displayName = resolved;
+            }
         }
-
 
         CommentAuthorAvatarEntity row = cached.orElseGet(CommentAuthorAvatarEntity::new);
         row.setUsername(username);
@@ -112,6 +132,41 @@ public class AuthorProfileDomain {
                 .orElse(null);
     }
 
+    /**
+     * Full names for new and existing comments; authentication still uses
+     * usernames.
+     */
+    public String resolveDisplayName(String username) {
+        if (username == null || username.isBlank()) {
+            return null;
+        }
+        CachedName cached = names.get(username);
+        if (cached != null && cached.expiresAt() > System.currentTimeMillis()) {
+            return cached.value();
+        }
+        String name = fetchBusinessName(username)
+                .filter(value -> !value.equals(username))
+                .or(() -> fetchUserFullName(username))
+                .orElse(username);
+        long ttl = name.equals(username) ? 30_000 : 300_000;
+        names.put(username, new CachedName(name, System.currentTimeMillis() + ttl));
+        return name;
+    }
+
+    /**
+     * Resolve once per distinct author, in bounded parallel work off the event
+     * loop.
+     */
+    public Map<String, String> resolveDisplayNames(Collection<String> usernames) {
+        return Flux
+                .fromIterable(usernames.stream().filter(username -> username != null && !username.isBlank()).toList())
+                .distinct()
+                .flatMap(username -> Mono.fromCallable(() -> Map.entry(username, resolveDisplayName(username)))
+                        .subscribeOn(Schedulers.boundedElastic()), 8)
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue)
+                .block();
+    }
+
     private boolean isStale(CommentAuthorAvatarEntity row) {
         if (row.getFetchedAt() == null) {
             return true;
@@ -124,20 +179,19 @@ public class AuthorProfileDomain {
 
     private Optional<String> fetchBusinessName(String username) {
         try {
-            Envelope<SelfProfile> body = publiclinkClient.get()
-                    .uri("/api/v1/account/self")
+            SelfProfile body = publiclinkClient.get()
+                    .uri("/publiclink/api/v1/account/self")
                     .header(USER_ID_HEADER, username)
                     .accept(MediaType.APPLICATION_JSON)
                     .retrieve()
-                    .bodyToMono(new org.springframework.core.ParameterizedTypeReference<Envelope<SelfProfile>>() {
-                    })
+                    .bodyToMono(SelfProfile.class)
                     .timeout(Duration.ofSeconds(3))
                     .onErrorResume(error -> {
                         log.debug("Business-name lookup failed for {}: {}", username, error.getMessage());
                         return Mono.empty();
                     })
                     .block(Duration.ofSeconds(4));
-            return Optional.ofNullable(body == null || body.data == null ? null : blankToNull(body.data.name));
+            return Optional.ofNullable(body == null ? null : blankToNull(body.name));
         } catch (Exception e) {
             log.debug("Business-name lookup unavailable for {}: {}", username, e.getMessage());
             return Optional.empty();
@@ -146,20 +200,19 @@ public class AuthorProfileDomain {
 
     private Optional<String> fetchUserFullName(String username) {
         try {
-            Envelope<FoundUser> body = userClient.post()
+            FoundUser body = userClient.post()
                     .uri("/api/v1/user/findByUsername")
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(Map.of("userName", username))
                     .retrieve()
-                    .bodyToMono(new org.springframework.core.ParameterizedTypeReference<Envelope<FoundUser>>() {
-                    })
+                    .bodyToMono(FoundUser.class)
                     .timeout(Duration.ofSeconds(3))
                     .onErrorResume(error -> {
                         log.debug("User-service name lookup failed for {}: {}", username, error.getMessage());
                         return Mono.empty();
                     })
                     .block(Duration.ofSeconds(4));
-            return Optional.ofNullable(body == null || body.data == null ? null : blankToNull(body.data.name));
+            return Optional.ofNullable(body == null ? null : blankToNull(body.name));
         } catch (Exception e) {
             log.debug("User-service name lookup unavailable for {}: {}", username, e.getMessage());
             return Optional.empty();
@@ -183,14 +236,7 @@ public class AuthorProfileDomain {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private static String firstNonBlank(Optional<String> first, Optional<String> second, String fallback) {
-        return first.map(String::trim)
-                .or(() -> second.map(String::trim))
-                .filter(value -> !value.isEmpty())
-                .orElse(fallback);
-    }
-
-    /** Shape of the {success, data, ...} envelope both upstream services use. */
+    /** The avatar API is wrapped; the two name APIs return plain DTOs. */
     private static class Envelope<T> {
         public boolean success;
         public T data;

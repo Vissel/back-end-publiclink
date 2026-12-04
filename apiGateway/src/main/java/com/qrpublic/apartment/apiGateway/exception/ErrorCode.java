@@ -18,6 +18,14 @@ public enum ErrorCode {
      * The RSA public key file is missing/unreadable: nobody can encrypt a password.
      */
     RSA_KEY_UNAVAILABLE("AUTH_008", "The gateway cannot load its RSA public key", HttpStatus.SERVICE_UNAVAILABLE),
+    /**
+     * Correct credentials, deactivated account. Separated from
+     * AUTHENTICATION_FAILED on purpose: telling somebody their password is wrong
+     * when it is not sends them into a reset loop they cannot win, when the real
+     * answer is "ask an administrator to reactivate you".
+     */
+    ACCOUNT_DISABLED("AUTH_009", "This account has been deactivated. Please contact an administrator.",
+            HttpStatus.FORBIDDEN),
     RATE_LIMIT_EXCEEDED("RATE_001", "Too many requests", HttpStatus.TOO_MANY_REQUESTS),
 
     /** A route target could not be reached: DNS, connection refused, timeout. */

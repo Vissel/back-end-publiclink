@@ -2,9 +2,11 @@ package com.qrpublic.apartment.comment.controller;
 
 import com.qrpublic.apartment.comment.core.model.AttachmentKind;
 import com.qrpublic.apartment.comment.core.model.CommentAttachmentModel;
+import com.qrpublic.apartment.comment.domain.CommentAttachmentPolicy;
 import com.qrpublic.apartment.comment.domain.CommentDownload;
 import com.qrpublic.apartment.comment.domain.CommentUploadPayload;
 import com.qrpublic.apartment.comment.exception.ApplicationException;
+import com.qrpublic.apartment.comment.exception.CommentAttachmentException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -15,6 +17,8 @@ import reactor.core.publisher.Mono;
 import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Shared plumbing of the attachment endpoints: reading multipart uploads with
@@ -69,5 +73,22 @@ final class CommentAttachmentHttp {
 
     static <T> ResponseEntity<T> error(ApplicationException error) {
         return ResponseEntity.status(error.getErrorCode()).<T>build();
+    }
+
+    /**
+     * Attachment-limit failures answer with a stable JSON body so the composer
+     * can localise the exact rule that broke ({@code code}) rather than guess
+     * from an empty 4xx. Count is a 400, combined size a 413, type a 415.
+     */
+    static ResponseEntity<Object> limitError(CommentAttachmentException error,
+            CommentAttachmentPolicy policy) {
+        Map<String, Object> limits = new LinkedHashMap<>();
+        limits.put("maxAttachments", policy.getMaxAttachments());
+        limits.put("maxTotalBytes", policy.getMaxTotalFileBytes());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", error.getCode());
+        body.put("message", error.getErrorMessage());
+        body.put("limits", limits);
+        return ResponseEntity.<Object>status(error.getErrorCode()).contentType(MediaType.APPLICATION_JSON).body(body);
     }
 }

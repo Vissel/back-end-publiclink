@@ -96,6 +96,9 @@ public class UserServiceImpl implements UserService {
     @Autowired
     private AdminPassChangeTicketStore ticketStore;
 
+    @Autowired
+    private AccountRoleService accountRoleService;
+
     @Value("${admin.passchange.mail.recipient:}")
     private String otpRecipient;
 
@@ -221,6 +224,10 @@ public class UserServiceImpl implements UserService {
                     // an earlier role-less reset defaulted to BUYER.
                     if (StringUtils.isNotBlank(role)) {
                         existing.setRole(role);
+                        // A reset that names the real role must make it revokable
+                        // from the admin list too; rows an earlier role-less reset
+                        // defaulted to BUYER gain the grant being asserted here.
+                        accountRoleService.mirrorPrimaryRole(existing.getUserId(), role, "provisioned");
                     }
                     userEntityRepository.save(existing);
                     log.info("Password invalidated for existing account [{}], setup link required", userName);
@@ -426,7 +433,7 @@ public class UserServiceImpl implements UserService {
         if (account.isEmpty()) {
             return Result.error(404, "User not found: " + userName);
         }
-        if (!isAdminRole(account.get().getRole())) {
+        if (!isAdminRole(account.get())) {
             return Result.error(403, "Only an administrator account can be changed through this endpoint.");
         }
 
@@ -511,7 +518,7 @@ public class UserServiceImpl implements UserService {
         // The endpoint writes a password for a username taken from the body, so
         // the role gate is the only thing standing between it and being a
         // generic password writer - the hazard /api/v1/user/changePassword has.
-        if (!isAdminRole(existing.getRole())) {
+        if (!isAdminRole(existing)) {
             return Result.error(403, "Only an administrator account can be changed through this endpoint.");
         }
         if (passwordEncoder.matches(request.getNewPassword(), existing.getPassword())) {
@@ -534,17 +541,33 @@ public class UserServiceImpl implements UserService {
     }
 
     /**
-     * Role values are free-text here ("Admin", "Badminton_Admin", and the
-     * UserType names), compared case-insensitively because stored rows have
-     * drifted in casing; the list mirrors the gateway's admin authorities.
+     * Whether the account is an administrator for this endpoint's purposes.
+     *
+     * <p>
+     * Role values are free-text in the column ("Admin", "Badminton_Admin", and the
+     * UserType names), compared case-insensitively because stored rows have drifted
+     * in casing; the list mirrors the gateway's admin authorities.
+     *
+     * <p>
+     * The WHOLE role set is consulted, not only {@code user_tbl.role}. An account
+     * can now be granted Admin as a secondary role, and this gate is what stops the
+     * endpoint being a generic password writer for anybody else - checking one
+     * column would refuse an administrator who legitimately is one.
      */
-    private boolean isAdminRole(String role) {
-        if (StringUtils.isBlank(role) || StringUtils.isBlank(allowedRolesCsv)) {
+    private boolean isAdminRole(UserEntity account) {
+        if (account == null || StringUtils.isBlank(allowedRolesCsv)) {
             return false;
         }
+        List<String> held = accountRoleService.rolesOf(account.getUserId(), account.getRole());
         for (String allowed : allowedRolesCsv.split(",")) {
-            if (allowed.trim().equalsIgnoreCase(role.trim())) {
-                return true;
+            String wanted = allowed.trim();
+            if (wanted.isEmpty()) {
+                continue;
+            }
+            for (String role : held) {
+                if (role != null && role.trim().equalsIgnoreCase(wanted)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -694,17 +717,32 @@ public class UserServiceImpl implements UserService {
 
         return userEntityRepository.findByUsername(request.getUserName())
                 .map(existingUser -> {
+                    String roleBefore = existingUser.getRole();
                     // Update fields except username (username is not allowed to be updated)
                     Stream.of(
                             updatePassword(existingUser, rsaClient.decrypt(request.getEncryptedPassword())),
                             updateFullName(existingUser, request.getFullName()),
                             updateRole(existingUser, request.getRole()),
-                            updateIsActive(existingUser, true),
+                            // Never force this back to true. A general profile save
+                            // silently reactivating a deactivated account would undo
+                            // the one thing an admin can see in the user-management
+                            // list, and activation is its own guarded operation.
+                            updateIsActive(existingUser, existingUser.getIsActive()),
                             updateProfileLinks(existingUser,
                                     request.getLink() != null ? List.of(request.getLink()) : null))
                             .filter(Objects::nonNull).forEach(updater -> updater.accept(existingUser));
 
                     userEntityRepository.save(existingUser);
+
+                    // Keep the join table a superset of the column: a new primary
+                    // role that was never granted would otherwise stop showing up in
+                    // the admin list and be unrevokable. Additive only - a profile
+                    // edit must never restore a role an admin revoked.
+                    if (StringUtils.isNotBlank(request.getRole())
+                            && !StringUtils.equals(roleBefore, existingUser.getRole())) {
+                        accountRoleService.mirrorPrimaryRole(existingUser.getUserId(), existingUser.getRole(),
+                                "profile-update");
+                    }
 
                     // Build response
                     UserUpdateResponse response = new UserUpdateResponse();
@@ -734,6 +772,9 @@ public class UserServiceImpl implements UserService {
         user.setUsername(request.getUserName());
         return userEntityRepository.findByUsername(user.getUsername())
                 .map(existing -> {
+                    // The grants are keyed on user_id, so they have to go with the
+                    // row or a recycled id would inherit somebody else's roles.
+                    accountRoleService.deleteAllFor(existing.getUserId());
                     userEntityRepository.delete(existing);
                     user.setUsername(existing.getUsername());
                     user.setFullName(existing.getFullName());
@@ -783,6 +824,11 @@ public class UserServiceImpl implements UserService {
         response.setEncodedPassword(userModel.getPassword());
         response.setName(userModel.getFullName());
         response.setRole(userModel.getRole());
+        // The gateway turns this list into authorities, so an account that is both
+        // SELLER and WRITER authenticates with both. A row whose user_id never made
+        // it through (an older caller) still gets its single role back.
+        response.setRoles(accountRoleService.rolesOf(userModel.getUserId(), userModel.getRole()));
+        response.setActive(userModel.getIsActive() == null ? Boolean.TRUE : userModel.getIsActive());
         response.setMustChangePassword(userModel.getMustChangePassword());
         return response;
     }
@@ -809,7 +855,12 @@ public class UserServiceImpl implements UserService {
                     }).toList();
             newUser.setProfiles(profiles);
         }
-        return userEntityRepository.save(newUser);
+        UserEntity saved = userEntityRepository.save(newUser);
+        // Seed the join table from the primary role so the two stores agree from
+        // the account's first moment; without this the admin list would show a
+        // seller that no role filter can find.
+        accountRoleService.mirrorPrimaryRole(saved.getUserId(), saved.getRole(), "provisioned");
+        return saved;
     }
 
     private UserEntity setNewValueForExistUser(UserEntity existing, User user) {

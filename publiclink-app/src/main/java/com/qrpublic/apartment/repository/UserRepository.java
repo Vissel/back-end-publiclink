@@ -54,6 +54,18 @@ public interface UserRepository extends JpaRepository<User, String> {
         List<User> findByUserNames(@Param("usernames") List<String> usernames);
 
         /**
+         * Names whose business row carries this email fragment.
+         *
+         * <p>
+         * Exists so the admin account list can filter on email: the searchable
+         * account record lives in the account service, which has no email column,
+         * so the filter is resolved here first and handed over as a username list.
+         * Case-insensitive because the two deployed databases differ in collation.
+         */
+        @Query("SELECT u.userName FROM User u WHERE LOWER(u.email) LIKE CONCAT('%', LOWER(:email), '%')")
+        List<String> findUserNamesByEmailContaining(@Param("email") String email);
+
+        /**
          * Self-registration duplicate guard. Email and display name exist only in
          * this table, so they are compared here; case-insensitive because the two
          * halves of the app are deployed on databases whose collations differ.

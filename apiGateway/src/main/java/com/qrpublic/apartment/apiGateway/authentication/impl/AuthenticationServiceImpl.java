@@ -24,6 +24,7 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.DisabledException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
@@ -160,6 +161,10 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         log.error("Authentication failed", error);
         if (error instanceof BusinessException)
             return error;
+        // An admin deactivated the account: the password was right, so answering
+        // "invalid username or password" would be a lie the user cannot act on.
+        if (error instanceof DisabledException)
+            return new BusinessException(ErrorCode.ACCOUNT_DISABLED, error);
         return new BusinessException(ErrorCode.AUTHENTICATION_FAILED, error);
     }
 

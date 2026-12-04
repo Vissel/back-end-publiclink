@@ -262,8 +262,16 @@ public class NewsPostDomain {
                 .map(view -> new CommentCountClient.CountKey(commentTargetType(view.getType()), view.getUuid()))
                 .toList();
         Map<String, Long> counts = commentCountClient.counts(keys);
+        Map<String, String> authorNames = authorProfileDomain.resolveDisplayNames(
+                views.stream().map(PostView::getAuthorUsername).toList());
 
         for (PostView view : views) {
+            String name = authorNames.get(view.getAuthorUsername());
+            if (name != null && !name.isBlank() && !name.equals(view.getAuthorUsername())) {
+                view.setAuthorDisplayName(name);
+            } else if (view.getAuthorDisplayName() == null || view.getAuthorDisplayName().isBlank()) {
+                view.setAuthorDisplayName(view.getAuthorUsername());
+            }
             view.setImages(images.getOrDefault(view.getId(), List.of()));
             view.setMyVote(myVotes.get(view.getId()));
             view.setCommentCount(counts.getOrDefault(

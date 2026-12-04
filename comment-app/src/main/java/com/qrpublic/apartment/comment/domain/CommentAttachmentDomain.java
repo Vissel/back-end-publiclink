@@ -4,6 +4,7 @@ import com.qrpublic.apartment.comment.core.model.AttachmentKind;
 import com.qrpublic.apartment.comment.core.model.AttachmentModel;
 import com.qrpublic.apartment.comment.exception.ApplicationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -71,11 +72,8 @@ public class CommentAttachmentDomain {
     @Value("${comment.upload-dir:}")
     private String configuredUploadDir;
 
-    @Value("${comment.max-image-bytes:5242880}")
-    private long maxImageBytes;
-
-    @Value("${comment.max-file-bytes:10485760}")
-    private long maxFileBytes;
+    @Autowired
+    private CommentAttachmentPolicy policy;
 
     /**
      * Validates one upload and writes it to disk. The returned model has no
@@ -91,7 +89,8 @@ public class CommentAttachmentDomain {
         String extension = extensionOf(fileName);
         AttachmentKind kind = kindOf(extension);
 
-        long limit = kind == AttachmentKind.IMAGE ? maxImageBytes : maxFileBytes;
+        // A single file can never exceed the comment's combined attachment cap.
+        long limit = policy.getMaxTotalFileBytes();
         if (bytes.length > limit) {
             throw new ApplicationException("The file is larger than the " + humanLimit(limit) + " limit.", 413);
         }
@@ -283,7 +282,7 @@ public class CommentAttachmentDomain {
     }
 
     private static String humanLimit(long bytes) {
-        return (bytes / (1024 * 1024)) + " MB";
+        return CommentAttachmentPolicy.humanLimit(bytes);
     }
 
     // ----------------------------------------------------------------- storage

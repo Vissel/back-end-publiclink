@@ -19,10 +19,12 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * Production-grade refresh token service implementing Ant Group banking security standards:
+ * Production-grade refresh token service implementing Ant Group banking
+ * security standards:
  * 
  * Security Features:
- * 1. Token Rotation - Each refresh token is one-time use (prevents replay attacks)
+ * 1. Token Rotation - Each refresh token is one-time use (prevents replay
+ * attacks)
  * 2. Atomic Operations - Delete old token before issuing new one
  * 3. Blacklist Support - Compromised tokens can be revoked
  * 4. Dual Validation - JWT validation + Redis storage validation
@@ -74,7 +76,7 @@ public class RefreshTokenService {
                     .map(v -> v.getPropertyPath() + ": " + v.getMessage())
                     .reduce((s1, s2) -> s1 + ", " + s2)
                     .orElse("Validation failed");
-            return Mono.error(new BusinessException(ErrorCode.INVALID_ARGUMENTS, new Object[]{errorMessage}));
+            return Mono.error(new BusinessException(ErrorCode.INVALID_ARGUMENTS, new Object[] { errorMessage }));
         }
 
         String refreshToken = request.getRefreshToken();
@@ -95,7 +97,8 @@ public class RefreshTokenService {
                 .flatMap(valid -> storageService.isTokenBlacklisted(refreshToken)
                         .flatMap(isBlacklisted -> {
                             if (isBlacklisted) {
-                                log.error("Blacklisted refresh token used - potential security breach | TraceID: {}", traceId);
+                                log.error("Blacklisted refresh token used - potential security breach | TraceID: {}",
+                                        traceId);
                                 return Mono.error(new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
                             }
                             return Mono.just(true);
@@ -117,20 +120,33 @@ public class RefreshTokenService {
                 .flatMap(tokenData -> storageService.deleteRefreshToken(refreshToken)
                         .flatMap(deleted -> {
                             if (!deleted) {
-                                log.error("Refresh token not found in storage - possible replay attack | TraceID: {}", traceId);
+                                log.error("Refresh token not found in storage - possible replay attack | TraceID: {}",
+                                        traceId);
                                 return Mono.error(new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
                             }
                             return Mono.just(tokenData);
                         }))
-                // Step 7: Generate new tokens (re-fetch profile so seller roles/name stay current)
+                // Step 7: Generate new tokens (re-fetch profile so seller roles/name stay
+                // current)
                 .flatMap(tokenData -> {
                     String username = tokenData.getUsername();
                     List<String> cachedRoles = parseRoles(tokenData.getRoles());
 
                     return userClient.findUserByUsername(new FindUserRequest(username))
                             .map(user -> resolveUserContext(username, user, cachedRoles))
-                            .defaultIfEmpty(new UserTokenContext(username, cachedRoles, null))
+                            .defaultIfEmpty(new UserTokenContext(username, cachedRoles, null, true))
                             .flatMap(context -> {
+                                // This is where a deactivation actually lands: the
+                                // access token is stateless, so a session that is
+                                // already issued stays valid until it expires. The
+                                // browser comes back here on its own timer, and
+                                // refusing now is what caps that window instead of
+                                // leaving a deactivated account working forever.
+                                if (!context.active()) {
+                                    log.warn("Refresh refused for deactivated account | User: {} | TraceID: {}",
+                                            username, traceId);
+                                    return Mono.error(new BusinessException(ErrorCode.ACCOUNT_DISABLED));
+                                }
                                 if (context.roles().isEmpty()) {
                                     log.error("No roles resolved during token refresh | User: {} | TraceID: {}",
                                             username, traceId);
@@ -143,10 +159,10 @@ public class RefreshTokenService {
                                 String rolesString = String.join(",", context.roles());
 
                                 return storageService.storeRefreshToken(
-                                                newRefreshToken,
-                                                context.username(),
-                                                rolesString,
-                                                refreshExpiration / 1000)
+                                        newRefreshToken,
+                                        context.username(),
+                                        rolesString,
+                                        refreshExpiration / 1000)
                                         .map(stored -> RefreshTokenResponse.builder()
                                                 .accessToken(newAccessToken)
                                                 .refreshToken(newRefreshToken)
@@ -162,12 +178,10 @@ public class RefreshTokenService {
                                         });
                             });
                 })
-                .doOnSuccess(response -> 
-                        log.info("Token refresh successful | User: {} | TraceID: {}", 
-                                response.getUsername(), traceId))
-                .doOnError(e -> 
-                        log.error("Token refresh failed | TraceID: {} | Error: {}", 
-                                traceId, e.getMessage()))
+                .doOnSuccess(response -> log.info("Token refresh successful | User: {} | TraceID: {}",
+                        response.getUsername(), traceId))
+                .doOnError(e -> log.error("Token refresh failed | TraceID: {} | Error: {}",
+                        traceId, e.getMessage()))
                 .onErrorResume(e -> {
                     if (e instanceof BusinessException) {
                         return Mono.error(e);
@@ -190,8 +204,8 @@ public class RefreshTokenService {
         return Mono.just(refreshToken)
                 // Extract username for logging
                 .flatMap(token -> jwtTokenProducer.extractUsernameFromRefreshToken(token)
-                        .map(username -> new Object[]{token, username})
-                        .onErrorResume(e -> Mono.just(new Object[]{token, "unknown"})))
+                        .map(username -> new Object[] { token, username })
+                        .onErrorResume(e -> Mono.just(new Object[] { token, "unknown" })))
                 // Blacklist refresh token
                 .flatMap(objects -> {
                     String token = (String) objects[0];
@@ -199,11 +213,11 @@ public class RefreshTokenService {
 
                     return storageService.deleteRefreshToken(token)
                             .then(storageService.blacklistToken(token, refreshExpiration / 1000))
-                            .doOnSuccess(success -> 
-                                    log.info("User logged out and tokens revoked | User: {} | TraceID: {}", 
+                            .doOnSuccess(
+                                    success -> log.info("User logged out and tokens revoked | User: {} | TraceID: {}",
                                             username, traceId))
                             .onErrorResume(e -> {
-                                log.error("Logout failed | User: {} | TraceID: {} | Error: {}", 
+                                log.error("Logout failed | User: {} | TraceID: {} | Error: {}",
                                         username, traceId, e.getMessage());
                                 return Mono.just(false);
                             });
@@ -221,8 +235,8 @@ public class RefreshTokenService {
     public Mono<Boolean> storeInitialRefreshToken(String refreshToken, String username, List<String> roles) {
         String rolesString = String.join(",", roles);
         return storageService.storeRefreshToken(
-                refreshToken, 
-                username, 
+                refreshToken,
+                username,
                 rolesString,
                 refreshExpiration / 1000);
     }
@@ -237,15 +251,31 @@ public class RefreshTokenService {
         return Arrays.asList(rolesString.split(","));
     }
 
+    /**
+     * The role set to mint the next pair with.
+     *
+     * <p>
+     * The account service is asked first and its FULL list wins, so a role an admin
+     * granted or revoked since this session started is reflected in the new token
+     * rather than being frozen for the life of the refresh token. The cached roles
+     * are only the fallback, for a response that carried no roles at all.
+     */
     private UserTokenContext resolveUserContext(String username, FindUserResponse user, List<String> cachedRoles) {
         List<String> roles = cachedRoles;
-        if (user.getRole() != null && !user.getRole().isBlank()) {
-            roles = List.of(user.getRole());
+        if (user.getRoles() != null && !user.getRoles().isEmpty()) {
+            roles = user.getRoles().stream()
+                    .filter(role -> role != null && !role.isBlank())
+                    .map(String::trim)
+                    .distinct()
+                    .toList();
+        } else if (user.getRole() != null && !user.getRole().isBlank()) {
+            roles = List.of(user.getRole().trim());
         }
-        return new UserTokenContext(username, roles, user.getName());
+        return new UserTokenContext(username, roles, user.getName(),
+                !Boolean.FALSE.equals(user.getActive()));
     }
 
-    private record UserTokenContext(String username, List<String> roles, String name) {
+    private record UserTokenContext(String username, List<String> roles, String name, boolean active) {
     }
 
     /**

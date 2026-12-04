@@ -1,7 +1,4 @@
 
-
-
-
 package com.qrpublic.apartment.apiGateway.service;
 
 import com.qrpublic.apartment.adapter.authentication.request.FindUserRequest;
@@ -59,18 +56,58 @@ public class ApiUserService implements ReactiveUserDetailsService {
     }
 
     private UserDetails buildUserDetails(FindUserResponse response) {
-        List<SimpleGrantedAuthority> authorities = List.of(new SimpleGrantedAuthority(response.getRole()));
-        log.info("Successfully built UserDetails for: {} | Role: {}", response.getUserName(), response.getRole());
+        List<String> roles = resolveRoles(response);
+        if (roles.isEmpty()) {
+            // Without an authority every role-restricted route answers 401 and the
+            // JWT carries nothing, so this account could sign in and then do
+            // nothing. Failing here is the honest answer, and it is what already
+            // happened when the single role value was null.
+            throw new UsernameNotFoundException(
+                    "Account %s has no role assigned".formatted(response.getUserName()));
+        }
+        List<SimpleGrantedAuthority> authorities = roles.stream()
+                .map(SimpleGrantedAuthority::new)
+                .toList();
+        log.info("Successfully built UserDetails for: {} | Roles: {}", response.getUserName(), roles);
         return org.springframework.security.core.userdetails.User
                 .withUsername(response.getUserName())
                 .password(response.getEncodedPassword())
                 .authorities(authorities)
+                // is_active was recorded but never enforced: an account an admin
+                // deactivated could still authenticate. A disabled UserDetails makes
+                // the reactive manager raise DisabledException before any token is
+                // minted, and the null case stays usable because every existing writer
+                // treats an unset flag as active.
+                .disabled(Boolean.FALSE.equals(response.getActive()))
                 .build();
+    }
+
+    /**
+     * The account's authorities, primary role first.
+     *
+     * <p>
+     * Falls back to the single legacy {@code role} when the account service did not
+     * send a list, so a gateway built before multi-role still authenticates against
+     * a user service built after it (and the other way round) instead of locking
+     * everybody out during a staged rollout.
+     */
+    private List<String> resolveRoles(FindUserResponse response) {
+        if (response.getRoles() != null && !response.getRoles().isEmpty()) {
+            return response.getRoles().stream()
+                    .filter(role -> role != null && !role.isBlank())
+                    .map(String::trim)
+                    .distinct()
+                    .toList();
+        }
+        return response.getRole() == null || response.getRole().isBlank()
+                ? List.of()
+                : List.of(response.getRole().trim());
     }
 
     private Mono<UserDetails> handleUnexpectedError(Throwable error) {
         log.error("Unexpected error type: {} | Message: {}", error.getClass().getSimpleName(), error.getMessage());
-        return Mono.error(new UsernameNotFoundException("Unable to process user request: " + error.getMessage(), error));
+        return Mono
+                .error(new UsernameNotFoundException("Unable to process user request: " + error.getMessage(), error));
     }
 
     private void logError(Throwable error) {

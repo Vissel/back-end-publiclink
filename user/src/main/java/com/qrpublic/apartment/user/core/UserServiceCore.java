@@ -24,6 +24,10 @@ public class UserServiceCore {
 
     private User convertEntityToUser(UserEntity entity) {
         User user = new User();
+        // The identity of the row, not just its name: role grants live in a
+        // separate table keyed on this, so a caller that only got the username
+        // would have to read the account a second time to answer "what roles?".
+        user.setUserId(entity.getUserId());
         user.setUsername(entity.getUsername());
         user.setPassword(entity.getPassword());
         user.setFullName(entity.getFullName());

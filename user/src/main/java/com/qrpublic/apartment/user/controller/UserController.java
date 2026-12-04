@@ -264,6 +264,11 @@ public class UserController {
         r.setName(data.getName());
         r.setEmail(data.getEmail());
         r.setRole(data.getRole());
+        // Both lists travel: the gateway builds one authority per role from
+        // {@code roles}, and an older gateway that has not caught up yet still
+        // reads {@code role}.
+        r.setRoles(data.getRoles());
+        r.setActive(data.getActive());
         r.setMustChangePassword(data.getMustChangePassword());
         return r;
     }

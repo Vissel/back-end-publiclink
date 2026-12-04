@@ -2,6 +2,7 @@ package com.qrpublic.apartment.apiGateway.filter;
 
 import com.qrpublic.apartment.apiGateway.authentication.JwtTokenProducer;
 import com.qrpublic.apartment.apiGateway.constant.FilterConstant;
+import io.jsonwebtoken.Claims;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
@@ -39,6 +40,7 @@ public class JwtAuthenticationWebFilter implements WebFilter, Ordered {
         final ServerWebExchange cleaned = exchange.mutate()
                 .request(request -> request.headers(headers -> {
                     headers.remove(FilterConstant.USER_ID_HEADER);
+                    headers.remove(FilterConstant.USER_ROLES_HEADER);
                     headers.remove(FilterConstant.TRACE_ID_HEADER);
                     headers.remove(FilterConstant.AUTH_TIMESTAMP_HEADER);
                 }))
@@ -102,7 +104,7 @@ public class JwtAuthenticationWebFilter implements WebFilter, Ordered {
                                 .then(Mono.<Authentication>empty());
                     }
 
-                    List<String> roles = extractRolesFromToken(token);
+                    List<String> roles = extractRoles(claims);
 
                     if (roles.isEmpty()) {
                         log.warn("No roles found for user: {} | TraceID: {} | Path: {}", username, traceId,
@@ -127,6 +129,11 @@ public class JwtAuthenticationWebFilter implements WebFilter, Ordered {
                     ServerWebExchange forwarded = cleaned.mutate()
                             .request(request -> request
                                     .header(FilterConstant.USER_ID_HEADER, username)
+                                    // Roles travel alongside the identity so a downstream
+                                    // service can enforce a role without calling the account
+                                    // service per request. Only ever derived from a validated
+                                    // JWT - the inbound value was stripped above.
+                                    .header(FilterConstant.USER_ROLES_HEADER, String.join(",", roles))
                                     .header(FilterConstant.TRACE_ID_HEADER, traceId)
                                     .header(FilterConstant.AUTH_TIMESTAMP_HEADER,
                                             String.valueOf(System.currentTimeMillis())))
@@ -162,15 +169,16 @@ public class JwtAuthenticationWebFilter implements WebFilter, Ordered {
     }
 
     /**
-     * Extracts roles from JWT token claims.
-     * Implements production-grade error handling.
+     * Reads the role list out of claims that were already parsed and verified.
+     * Falls back to the single legacy {@code role} claim, because a token issued
+     * before multi-role carries only that one.
      *
-     * @param token JWT token
-     * @return List of roles or empty list if extraction fails
+     * <p>
+     * Values are passed through exactly as stored. The gateway's own matchers are
+     * case-sensitive, so normalising here would silently change who is an admin.
      */
-    private List<String> extractRolesFromToken(String token) {
+    private List<String> extractRoles(Claims claims) {
         try {
-            var claims = jwtTokenProducer.extractClaims(token);
             Object rolesObj = claims.get(FilterConstant.ROLES_CLAIM);
             if (rolesObj instanceof List<?> roles && !roles.isEmpty()) {
                 @SuppressWarnings("unchecked")
@@ -182,7 +190,7 @@ public class JwtAuthenticationWebFilter implements WebFilter, Ordered {
                 return List.of(role);
             }
         } catch (Exception e) {
-            log.debug("Failed to extract roles from token: {}", e.getMessage());
+            log.debug("Failed to read roles from claims: {}", e.getMessage());
         }
         return List.of();
     }

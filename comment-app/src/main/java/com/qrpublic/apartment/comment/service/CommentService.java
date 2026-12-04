@@ -6,6 +6,7 @@ import com.qrpublic.apartment.comment.core.model.CommentView;
 import com.qrpublic.apartment.comment.core.service.CoreCommentService;
 import com.qrpublic.apartment.comment.domain.AuthorProfileDomain;
 import com.qrpublic.apartment.comment.domain.CommentAttachmentDomain;
+import com.qrpublic.apartment.comment.domain.CommentAttachmentPolicy;
 import com.qrpublic.apartment.comment.domain.CommentDomain;
 import com.qrpublic.apartment.comment.domain.CommentDownload;
 import com.qrpublic.apartment.comment.domain.CommentUploadPayload;
@@ -54,13 +55,13 @@ public class CommentService {
     private CommentAttachmentDomain attachmentDomain;
 
     @Autowired
+    private CommentAttachmentPolicy attachmentPolicy;
+
+    @Autowired
     private CoreCommentService coreCommentService;
 
     @Value("${comment.max-content-length:5000}")
     private int maxContentLength;
-
-    @Value("${comment.max-file-bytes:10485760}")
-    private long maxFileBytes;
 
     // -------------------------------------------------------------------- reads
 
@@ -173,13 +174,10 @@ public class CommentService {
                 Assert.notNull(resolveTargetType(request.getTargetType()), "Unknown targetType.");
                 Assert.isTrue(request.getContent() == null || request.getContent().length() <= maxContentLength,
                         "Comment is longer than " + maxContentLength + " characters.");
-                if (uploads != null) {
-                    for (CommentUploadPayload upload : uploads) {
-                        Assert.isTrue(upload == null || upload.bytes() == null
-                                        || upload.bytes().length <= maxFileBytes,
-                                "An uploaded file is larger than the allowed limit.");
-                    }
-                }
+                // Defence-in-depth behind the streaming controller edge: the same
+                // aggregate rule (<=3 files, <=1 MB combined) re-checked here so a
+                // direct service caller cannot post an over-limit comment.
+                attachmentPolicy.validateAggregate(uploads);
             }
 
             @Override
@@ -236,7 +234,9 @@ public class CommentService {
         });
     }
 
-    /** Moderation delete, reachable only through the gateway-denied internal route. */
+    /**
+     * Moderation delete, reachable only through the gateway-denied internal route.
+     */
     public Result<Void> deleteAsModerator(String uuid) {
         return commentServiceTemplate.execute(new ProcessCallback<String, Void>() {
             @Override

@@ -181,6 +181,37 @@ class NewsEndToEndTest {
                                 "no key at all stays refused, or every refresh is a new vote");
         }
 
+        @Test
+        void existingFeedGuidelineAndDetailShowFullNamesButOwnershipStaysOnUsername() {
+                stubExternal();
+                when(authorProfileDomain.resolveDisplayName(anyString()))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+                PostView post = postDomain.create(PostType.NEWS, "legacy post", null, List.of(), "writerA");
+                postDomain.create(PostType.GUIDELINE, "legacy rules", null, List.of(), "admin1");
+                assertEquals("writerA", post.getAuthorDisplayName());
+                when(authorProfileDomain.resolveDisplayNames(any())).thenReturn(Map.of(
+                                "writerA", "Nguyễn Văn An", "admin1", "Trần Bình"));
+
+                FeedPage feed = postDomain.feed(false, null, 10, null);
+                assertEquals("Nguyễn Văn An", feed.posts().get(0).getAuthorDisplayName());
+                assertEquals("Trần Bình", feed.guidelines().get(0).getAuthorDisplayName());
+                PostView detail = postDomain.detail(post.getUuid(), null);
+                assertEquals("Nguyễn Văn An", detail.getAuthorDisplayName());
+                assertEquals("writerA", detail.getAuthorUsername());
+                assertEquals(403, assertThrows(ApplicationException.class,
+                                () -> postDomain.edit(post.getUuid(), "hijack", null, "Nguyễn Văn An")).getErrorCode());
+                assertEquals("Nguyễn Văn An", postDomain.edit(post.getUuid(), "own edit", null, "writerA")
+                                .getAuthorDisplayName());
+        }
+
+        @Test
+        void profileOutageKeepsAnExistingFullNameSnapshot() {
+                stubExternal();
+                PostView post = postDomain.create(PostType.NEWS, "known name", null, List.of(), "writerA");
+                when(authorProfileDomain.resolveDisplayNames(any())).thenReturn(Map.of("writerA", "writerA"));
+                assertEquals("Name writerA", postDomain.detail(post.getUuid(), null).getAuthorDisplayName());
+        }
+
         // ------------------------------------------------------------------ helpers
 
         private void stubExternal() {

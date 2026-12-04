@@ -101,6 +101,18 @@
             <groupId>io.projectreactor</groupId>
             <artifactId>reactor-core</artifactId>
         </dependency>
+        <!--
+          In-memory MySQL-mode database, test scope only, for the @DataJpaTest
+          that proves the role-search JPQL (EXISTS against user_role_tbl, one row
+          per account, legacy null is_active treated as active). The real
+          user_schema lives on the QA MySQL host and is migrated by
+          ddl-auto=update, so no test may assume it is reachable.
+        -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 

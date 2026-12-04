@@ -4,12 +4,20 @@ import com.qrpublic.apartment.adapter.authentication.request.FindUserRequest;
 import com.qrpublic.apartment.adapter.authentication.response.FindUserAuthenResponse;
 import com.qrpublic.apartment.adapter.authentication.response.FindUserResponse;
 import com.qrpublic.apartment.adapter.template.Result;
+import com.qrpublic.apartment.adapter.user.request.AccountListRequest;
+import com.qrpublic.apartment.adapter.user.request.AccountRemoveRequest;
+import com.qrpublic.apartment.adapter.user.request.AccountStatusRequest;
+import com.qrpublic.apartment.adapter.user.request.AccountUpdateRequest;
 import com.qrpublic.apartment.adapter.user.request.GenerateAccountRequest;
 import com.qrpublic.apartment.adapter.user.request.OwnPasswordChangeRequest;
+import com.qrpublic.apartment.adapter.user.request.RoleChangeRequest;
 import com.qrpublic.apartment.adapter.user.request.UserChangePasswordRequest;
 import com.qrpublic.apartment.adapter.user.request.UserRegisterRequest;
 import com.qrpublic.apartment.adapter.user.request.UserRemoveRequest;
 import com.qrpublic.apartment.adapter.user.request.UserUserAuthRequest;
+import com.qrpublic.apartment.adapter.user.response.AccountDTO;
+import com.qrpublic.apartment.adapter.user.response.AccountPageResponse;
+import com.qrpublic.apartment.adapter.user.response.AccountRemoveResponse;
 import com.qrpublic.apartment.adapter.user.response.UserRegisterResponse;
 import com.qrpublic.apartment.adapter.user.response.UserChangePasswordResponse;
 import com.qrpublic.apartment.adapter.user.response.UserPasswordStatusResponse;
@@ -134,6 +142,74 @@ public class OperatedUserClient {
                 .bodyValue(request)
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<Result<UserRegisterResponse>>() {
+                });
+    }
+
+    // ------------------------------------------------------------------ account
+    // administration. Reached server-to-server: the account service fences
+    // /api/v1/user/manage/** at the gateway with denyAll, so only a caller already
+    // inside the trust boundary (this service, admin-authenticated by its own
+    // /admin/v1 route) can drive a role grant, a deactivation or a removal.
+
+    /** One page of identity accounts with their full role sets. */
+    public Mono<Result<AccountPageResponse>> listAccounts(AccountListRequest request) {
+        return webClient.post()
+                .uri("/manage/list")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<AccountPageResponse>>() {
+                });
+    }
+
+    /**
+     * Grant one role, leaving every other grant on the account untouched.
+     */
+    public Mono<Result<AccountDTO>> addRole(RoleChangeRequest request) {
+        return webClient.post()
+                .uri("/manage/roles/add")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<AccountDTO>>() {
+                });
+    }
+
+    public Mono<Result<AccountDTO>> revokeRole(RoleChangeRequest request) {
+        return webClient.post()
+                .uri("/manage/roles/revoke")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<AccountDTO>>() {
+                });
+    }
+
+    public Mono<Result<AccountDTO>> setAccountStatus(AccountStatusRequest request) {
+        return webClient.post()
+                .uri("/manage/status")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<AccountDTO>>() {
+                });
+    }
+
+    public Mono<Result<AccountDTO>> updateAccount(AccountUpdateRequest request) {
+        return webClient.post()
+                .uri("/manage/update")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<AccountDTO>>() {
+                });
+    }
+
+    /**
+     * Deletes the sign-in identity only. This is the one call here that is not
+     * reversible, so a refusal must surface to the admin rather than be swallowed.
+     */
+    public Mono<Result<AccountRemoveResponse>> removeAccount(AccountRemoveRequest request) {
+        return webClient.post()
+                .uri("/manage/remove")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<AccountRemoveResponse>>() {
                 });
     }
 

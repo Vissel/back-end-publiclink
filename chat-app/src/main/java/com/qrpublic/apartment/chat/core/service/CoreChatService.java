@@ -290,6 +290,17 @@ public class CoreChatService {
     @Transactional
     public ChatMessageModel saveMessage(Long conversationId, ChatDirectionEnum direction, String content,
             String clientMessageId, Long quoteMessageId) {
+        return saveMessage(conversationId, direction, content, clientMessageId, quoteMessageId, null);
+    }
+
+    /**
+     * Same insert, plus the idempotency key of another service's system message.
+     * {@code sourceEventId} is unique when present, so the durable dedupe is the
+     * database constraint rather than a racy pre-check.
+     */
+    @Transactional
+    public ChatMessageModel saveMessage(Long conversationId, ChatDirectionEnum direction, String content,
+            String clientMessageId, Long quoteMessageId, String sourceEventId) {
         ChatConversation conversation = chatConversationRepository.findById(conversationId)
                 .orElseThrow(() -> new IllegalStateException("Conversation not found: " + conversationId));
 
@@ -300,11 +311,24 @@ public class CoreChatService {
         message.setContent(truncate(content, 65000));
         message.setClientMessageId(clientMessageId);
         message.setQuoteMessageId(quoteMessageId);
+        message.setSourceEventId(sourceEventId == null || sourceEventId.isBlank() ? null : sourceEventId.trim());
         message.setCreatedAt(Timestamp.from(Instant.now()));
 
         ChatMessage saved = chatMessageRepository.save(message);
         touchConversation(conversationId);
         return toModel(saved);
+    }
+
+    /**
+     * Existing system message for an idempotency key, if a retry already created
+     * it.
+     */
+    @Transactional(readOnly = true)
+    public Optional<ChatMessageModel> findMessageBySourceEventId(String sourceEventId) {
+        if (sourceEventId == null || sourceEventId.isBlank()) {
+            return Optional.empty();
+        }
+        return chatMessageRepository.findBySourceEventId(sourceEventId.trim()).map(this::toModel);
     }
 
     @Transactional(readOnly = true)

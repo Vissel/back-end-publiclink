@@ -13,7 +13,6 @@ import lombok.Setter;
 @Getter
 @Setter
 @NoArgsConstructor
-@AllArgsConstructor
 public class ProductPictureRequest {
 
     private String title;
@@ -23,7 +22,27 @@ public class ProductPictureRequest {
     /** Optional IMAGE/VIDEO hint; inferred from the data URI when omitted. */
     private String mediaType;
 
+    /**
+     * uuid of an asset uploaded to {@code /api/v1/product-media/uploads}, the
+     * alternative to sending {@link #data}: the bytes then already live on the
+     * server and only the reference travels. Takes precedence over {@code data}
+     * when both are present, so a client resending what it received cannot
+     * re-inline media that was moved to disk.
+     */
+    private String attachmentId;
+
     public ProductPictureRequest(String title, String data) {
-        this(title, data, null);
+        this(title, data, null, null);
+    }
+
+    public ProductPictureRequest(String title, String data, String mediaType) {
+        this(title, data, mediaType, null);
+    }
+
+    public ProductPictureRequest(String title, String data, String mediaType, String attachmentId) {
+        this.title = title;
+        this.data = data;
+        this.mediaType = mediaType;
+        this.attachmentId = attachmentId;
     }
 }

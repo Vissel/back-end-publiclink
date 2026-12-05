@@ -3,6 +3,7 @@ package com.qrpublic.apartment.controller;
 import com.qrpublic.apartment.model.SellerDTO;
 import com.qrpublic.apartment.constant.HeaderConstant;
 import com.qrpublic.apartment.domain.product.ProductTitleDomain;
+import com.qrpublic.apartment.domain.environment.EnvironmentTimeAdminDomain;
 import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.model.notification.SellerEnvironmentListResponse;
 import com.qrpublic.apartment.model.notification.SellerListResponse;
@@ -14,6 +15,9 @@ import com.qrpublic.apartment.requestmodel.SaleEnvDTO;
 import com.qrpublic.apartment.requestmodel.SendNotificationRequest;
 import com.qrpublic.apartment.saleenv.SaleEnvironmentService;
 import com.qrpublic.apartment.saleenv.SellerService;
+import com.qrpublic.apartment.saleenv.request.ActivateEnvironmentRequest;
+import com.qrpublic.apartment.saleenv.request.DeactivateEnvironmentRequest;
+import com.qrpublic.apartment.saleenv.request.ExtendEnvironmentRequest;
 import com.qrpublic.apartment.saleenv.request.ListEnvironmentRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentTransferRequest;
 import com.qrpublic.apartment.saleenv.request.UpdateEnvironmentWindowRequest;
@@ -93,6 +97,9 @@ public class AdminController {
 
         @Autowired
         SellerService sellerService;
+
+        @Autowired
+        EnvironmentTimeAdminDomain environmentTimeAdminDomain;
 
         /**
          * Display environment list for administrator to manage, including the link
@@ -227,6 +234,43 @@ public class AdminController {
                 return Mono
                                 .fromCallable(() -> ResponseEntity
                                                 .ok(sellerService.updateEnvironmentWindowForAdmin(request)))
+                                .subscribeOn(Schedulers.boundedElastic());
+        }
+
+        /**
+         * Admin brings a closed product link back to life: a new activation instant
+         * plus how many hours it stays open, charged to a plan of the seller. The
+         * window has to fit inside that plan's payment deadline, which is never
+         * moved here, and the response carries the freshly minted public link.
+         */
+        @PostMapping("/environment/activate")
+        public Mono<ResponseEntity<SaleEnvDTO>> activateEnvironment(
+                        @RequestBody ActivateEnvironmentRequest request) {
+                return Mono.fromCallable(() -> ResponseEntity.ok(environmentTimeAdminDomain.activate(request)))
+                                .subscribeOn(Schedulers.boundedElastic());
+        }
+
+        /**
+         * Admin deactivation of a running link: closed now when no future instant is
+         * sent (the plan slot returns), otherwise the planned end moves and the
+         * scheduler closes it at that time.
+         */
+        @PostMapping("/environment/deactivate")
+        public Mono<ResponseEntity<SaleEnvDTO>> deactivateEnvironment(
+                        @RequestBody DeactivateEnvironmentRequest request) {
+                return Mono.fromCallable(() -> ResponseEntity.ok(environmentTimeAdminDomain.deactivate(request)))
+                                .subscribeOn(Schedulers.boundedElastic());
+        }
+
+        /**
+         * Admin extension of a running link, bounded by the payment deadline of the
+         * plan it is charged to. Selecting a different plan moves the link, and the
+         * environment must be linked to a plan either way.
+         */
+        @PostMapping("/environment/extend")
+        public Mono<ResponseEntity<SaleEnvDTO>> extendEnvironment(
+                        @RequestBody ExtendEnvironmentRequest request) {
+                return Mono.fromCallable(() -> ResponseEntity.ok(environmentTimeAdminDomain.extend(request)))
                                 .subscribeOn(Schedulers.boundedElastic());
         }
 

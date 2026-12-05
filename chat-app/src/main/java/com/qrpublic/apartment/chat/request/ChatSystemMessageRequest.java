@@ -16,4 +16,11 @@ public class ChatSystemMessageRequest {
     private String ownerUsername;
 
     private String content;
+
+    /**
+     * Optional idempotency key from the producing service (for example the news
+     * moderation request UUID). A retried delivery with the same key returns the
+     * message created the first time instead of appending a duplicate.
+     */
+    private String sourceEventId;
 }

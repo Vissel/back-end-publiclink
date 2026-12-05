@@ -12,13 +12,13 @@ import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.entity.*;
 import com.qrpublic.apartment.exception.EnvironmentCreationException;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
-import com.qrpublic.apartment.product.ProductMediaValidator;
+import com.qrpublic.apartment.product.ProductMediaAssetDomain;
+import com.qrpublic.apartment.repository.PictureRepository;
 import com.qrpublic.apartment.repository.ProductRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
 import com.qrpublic.apartment.requestmodel.OrderDTO;
 import com.qrpublic.apartment.requestmodel.PictureDTO;
 import com.qrpublic.apartment.requestmodel.ProductDTO;
-import com.qrpublic.apartment.requestmodel.ProductPictureRequest;
 import com.qrpublic.apartment.requestmodel.UpdateProductRequest;
 import com.qrpublic.apartment.saleenv.SaleSpaceService;
 import com.qrpublic.apartment.saleenv.response.GetSaleSpaceResponse;
@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Slf4j
@@ -59,6 +60,12 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
     ProductRepository productRepository;
 
     @Autowired
+    PictureRepository pictureRepository;
+
+    @Autowired
+    ProductMediaAssetDomain productMediaAssetDomain;
+
+    @Autowired
     CoreTimezoneService coreTimezoneService;
 
     @Autowired
@@ -72,6 +79,21 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
 
     @Override
     public Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers) {
+        return getSaleSpace(token, headers, false);
+    }
+
+    /**
+     * {@code referenceMedia} is the page asking for media URLs instead of media
+     * bytes. It changes which query runs, not just what is serialized: the
+     * ordinary read has to page every {@code picture.data} LONGTEXT into memory
+     * to build its response even if the JSON then leaves the field out, which is
+     * the cost this move is meant to take away. Pictures that are still inline
+     * (not backfilled yet) keep coming back as {@code data} either way, so a
+     * page never shows a broken image.
+     */
+    @Override
+    public Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers,
+            boolean referenceMedia) {
         return publicLinkServiceTemplate.execute(new ProcessCallback<Void, GetSaleSpaceResponse>() {
 
             @Override
@@ -105,13 +127,23 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                         .map(SaleEnvironment::getListOrder)
                         .orElse(Collections.emptyList());
 
-                List<Product> products = saleEnvironmentRepository.findWithRequestById(envId)
+                Long requestId = saleEnvironmentRepository.findWithRequestById(envId)
                         .map(se -> se.getRequest().getReqId())
-                        .map(productRepository::findProductsWithPicturesByRequestId)
-                        .orElse(Collections.emptyList());
+                        .orElse(null);
+                if (requestId == null) {
+                    return buildGetSaleSpaceResponse(saleEnvironment, orders, Collections.emptyList(), userModel,
+                            isValidSellerView, requestUUID, Collections.emptyMap());
+                }
+
+                List<Product> products = referenceMedia
+                        ? productRepository.findProductsForMediaReferenceRead(requestId)
+                        : productRepository.findProductsWithPicturesByRequestId(requestId);
+                Map<Long, List<PictureDTO>> mediaByProduct = referenceMedia
+                        ? buildReferenceMedia(requestId)
+                        : Collections.emptyMap();
 
                 return buildGetSaleSpaceResponse(saleEnvironment, orders, products, userModel, isValidSellerView,
-                        requestUUID);
+                        requestUUID, mediaByProduct);
             }
 
             private boolean checkValidSellerView(UserModel userModel, String loggedInUsername,
@@ -161,12 +193,50 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         return coreTimezoneService.getDatabaseTimeZone().getDisplayName();
     }
 
+    /**
+     * Gallery metadata for a whole request without touching
+     * {@code picture.data}, then the inline bytes of the rows that have
+     * no asset yet. Once the backfill has run, that second query has an
+     * empty id list and the read costs two small selects.
+     */
+    private Map<Long, List<PictureDTO>> buildReferenceMedia(Long requestId) {
+        List<Object[]> rows = pictureRepository.findMetadataByRequestId(requestId);
+        if (rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> inlineIds = rows.stream()
+                .filter(row -> row[4] == null)
+                .map(row -> (Long) row[1])
+                .toList();
+        Map<Long, Picture> stillInline = inlineIds.isEmpty()
+                ? Collections.emptyMap()
+                : pictureRepository.findAllById(inlineIds).stream()
+                        .collect(Collectors.toMap(Picture::getPicId, picture -> picture));
+
+        Map<Long, List<PictureDTO>> byProduct = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            Long productId = (Long) row[0];
+            String assetId = (String) row[4];
+            PictureDTO dto = new PictureDTO(null, (String) row[2], null, (String) row[3]);
+            if (assetId != null) {
+                dto.setAttachmentId(assetId);
+                dto.setUrl(ProductMediaAssetDomain.urlFor(assetId));
+            } else {
+                Picture picture = stillInline.get((Long) row[1]);
+                dto.setData(picture == null ? null : picture.getData());
+            }
+            byProduct.computeIfAbsent(productId, key -> new ArrayList<>()).add(dto);
+        }
+        return byProduct;
+    }
+
     private GetSaleSpaceResponse buildGetSaleSpaceResponse(SaleEnvironment saleEnvironment,
             List<Order> orders,
             List<Product> products,
             UserModel userModel,
             boolean isValidSellerView,
-            String requestUUID) {
+            String requestUUID,
+            Map<Long, List<PictureDTO>> mediaByProduct) {
         GetSaleSpaceResponse response = new GetSaleSpaceResponse();
         response.setReqUuid(requestUUID);
         response.setSellerFullName(userModel == null ? null : userModel.getName());
@@ -200,7 +270,7 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         if (isValidSellerView) {
             response.setListOrder(toOrderDTOs(orders, saleEnvironment.getPublicLink()));
         }
-        response.setListProduct(toProductDTOs(products));
+        response.setListProduct(toProductDTOs(products, mediaByProduct));
         response.setAvailableAmount(calculateAvailableAmount(products, orders));
         response.setProductType(products.isEmpty() || products.get(0).getProductType() == null
                 ? "STANDARD"
@@ -259,11 +329,16 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         // Keep Hibernate's managed collection and mutate it in place. Replacing
         // the orphanRemoval collection fails at commit with a dereferenced collection.
         if (req.getListPicProMap() != null) {
-            List<ProductPictureRequest> requestedPictures = req.getListPicProMap();
-            List<String> data = requestedPictures.stream().map(ProductPictureRequest::getData).toList();
-            List<String> mediaTypes = requestedPictures.stream().map(ProductPictureRequest::getMediaType).toList();
-            List<ProductMediaValidator.NormalizedMedia> attachments = ProductMediaValidator
-                    .validate(data, mediaTypes);
+            // Resolved first, and only then applied: an invalid gallery must not
+            // leave the product with half its pictures deleted. Each item is
+            // either an uploaded reference (its bytes already on disk, so a
+            // re-saved picture costs a few characters) or legacy inline base64.
+            List<ProductMediaAssetDomain.PictureDraft> attachments = productMediaAssetDomain
+                    .toPictureDrafts(req.getListPicProMap().stream()
+                            .map(pic -> new ProductMediaAssetDomain.PictureSpec(pic.getTitle(), pic.getData(),
+                                    pic.getMediaType(), pic.getAttachmentId()))
+                            .toList(),
+                            product.getRequest());
 
             List<ProductPictureMap> picMaps = product.getListPicProMap();
             if (picMaps == null) {
@@ -271,11 +346,11 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                 product.setListPicProMap(picMaps);
             }
             picMaps.clear();
-            for (int i = 0; i < attachments.size(); i++) {
-                ProductMediaValidator.NormalizedMedia attachment = attachments.get(i);
+            for (ProductMediaAssetDomain.PictureDraft attachment : attachments) {
                 Picture picture = new Picture();
-                picture.setTitle(requestedPictures.get(i).getTitle());
+                picture.setTitle(attachment.title());
                 picture.setData(attachment.data());
+                picture.setAssetId(attachment.assetId());
                 picture.setMediaType(attachment.mediaType());
                 picMaps.add(new ProductPictureMap(product, picture));
             }
@@ -287,20 +362,18 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         return true;
     }
 
-    private List<ProductDTO> toProductDTOs(List<Product> products) {
+    private List<ProductDTO> toProductDTOs(List<Product> products, Map<Long, List<PictureDTO>> mediaByProduct) {
         if (products == null || products.isEmpty()) {
             return Collections.emptyList();
         }
         List<ProductDTO> result = new ArrayList<>();
         for (Product p : products) {
-            List<PictureDTO> pictures = Collections.emptyList();
-            if (p.getListPicProMap() != null) {
-                pictures = p.getListPicProMap().stream()
-                        .filter(map -> map.getPicture() != null)
-                        .map(map -> new PictureDTO(map.getPicture().getLink(), map.getPicture().getTitle(),
-                                map.getPicture().getData(), map.getPicture().getMediaType()))
-                        .toList();
-            }
+            // A reference-mode read supplies the gallery from its own metadata
+            // query; anything else (an empty map) is taken from the loaded
+            // entities, which is how every other caller keeps working.
+            List<PictureDTO> pictures = mediaByProduct == null || mediaByProduct.isEmpty()
+                    ? inlinePicturesOf(p)
+                    : mediaByProduct.getOrDefault(p.getProductId(), Collections.emptyList());
             ProductDTO dto = new ProductDTO(p.getProductName(), p.getAmount(), p.getUnit(),
                     p.getPrice(), p.getTotal_amount(), pictures);
             dto.setProductId(p.getProductId());
@@ -308,5 +381,15 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
             result.add(dto);
         }
         return result;
+    }
+
+    private List<PictureDTO> inlinePicturesOf(Product p) {
+        if (p.getListPicProMap() == null) {
+            return Collections.emptyList();
+        }
+        return p.getListPicProMap().stream()
+                .filter(map -> map.getPicture() != null)
+                .map(map -> ProductMediaAssetDomain.toDTO(map.getPicture()))
+                .toList();
     }
 }

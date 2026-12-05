@@ -26,4 +26,22 @@ public interface PaymentPlanRepository extends JpaRepository<PaymentPlan, Long> 
         @Query("SELECT p FROM PaymentPlan p WHERE p.planState = 'ACTIVE' AND p.planGroup = :planGroup "
                         + "ORDER BY p.fee ASC, p.planDay ASC, p.envCount ASC")
         List<PaymentPlan> findAllActiveByGroup(@Param("planGroup") String planGroup);
+
+        /**
+         * ACTIVE entries that are also shown: what every listing endpoint serves.
+         * Purchase validation keeps using {@link #findAllActive()}, so hiding a plan
+         * removes it from the screens without stranding an order already in flight.
+         */
+        @Query("SELECT p FROM PaymentPlan p WHERE p.planState = 'ACTIVE' AND p.hidden = false "
+                        + "ORDER BY p.fee ASC, p.planDay ASC")
+        List<PaymentPlan> findAllActiveVisible();
+
+        /** Visible entries of one purpose group. */
+        @Query("SELECT p FROM PaymentPlan p WHERE p.planState = 'ACTIVE' AND p.hidden = false "
+                        + "AND p.planGroup = :planGroup ORDER BY p.fee ASC, p.planDay ASC, p.envCount ASC")
+        List<PaymentPlan> findAllActiveVisibleByGroup(@Param("planGroup") String planGroup);
+
+        /** The admin management list: every entry, state and visibility included. */
+        @Query("SELECT p FROM PaymentPlan p ORDER BY p.fee ASC, p.planDay ASC, p.envCount ASC")
+        List<PaymentPlan> findAllByOrderByFeeAscPlanDayAsc();
 }

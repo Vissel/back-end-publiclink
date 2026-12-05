@@ -8,8 +8,10 @@ import com.qrpublic.apartment.yoga.request.YogaBookRequest;
 import com.qrpublic.apartment.yoga.request.YogaCalendarRequest;
 import com.qrpublic.apartment.yoga.request.YogaCancelRequest;
 import com.qrpublic.apartment.yoga.request.YogaOccurrenceRequest;
+import com.qrpublic.apartment.yoga.request.YogaPaymentConfirmRequest;
 import com.qrpublic.apartment.yoga.request.YogaRangeRequest;
 import com.qrpublic.apartment.yoga.response.BuyerSetupInfoResponse;
+import com.qrpublic.apartment.yoga.response.YogaBookResponse;
 import com.qrpublic.apartment.yoga.response.YogaOccurrencesResponse;
 import com.qrpublic.apartment.yoga.response.YogaResultResponse;
 import com.qrpublic.apartment.core.model.YogaBookingModel;
@@ -59,10 +61,24 @@ public class YogaPublicController {
         }
 
         @PostMapping("/book")
-        public Mono<ResponseEntity<YogaResultResponse<YogaBookingModel>>> book(
+        public Mono<ResponseEntity<YogaBookResponse>> book(
                         @RequestBody YogaBookRequest request,
                         @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String caller) {
                 return Mono.fromCallable(() -> yogaService.book(request, caller))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
+        }
+
+        /**
+         * Buyer self-report that the transfer was made. A guest presents the
+         * capability issued at booking; a signed-in buyer is checked against
+         * the booking owner instead.
+         */
+        @PostMapping("/payment/confirm")
+        public Mono<ResponseEntity<YogaResultResponse<YogaBookingModel>>> paymentConfirm(
+                        @RequestBody YogaPaymentConfirmRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String caller) {
+                return Mono.fromCallable(() -> yogaService.paymentConfirm(request, caller))
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
         }

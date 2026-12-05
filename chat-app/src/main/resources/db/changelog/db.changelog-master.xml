@@ -28,4 +28,10 @@
     <changeSet id="004" author="thach">
         <sqlFile path="db/changelog/changeset-004-chat-attachments.sql"/>
     </changeSet>
+
+    <!-- Durable dedupe key for system messages produced by another service
+         (a news moderation ask is delivered to the poster's chat as well). -->
+    <changeSet id="005" author="thach">
+        <sqlFile path="db/changelog/changeset-005-chat-system-message-dedupe.sql"/>
+    </changeSet>
 </databaseChangeLog>

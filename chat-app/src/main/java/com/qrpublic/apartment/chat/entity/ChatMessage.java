@@ -33,6 +33,14 @@ public class ChatMessage {
     @Column(name = "client_message_id", length = 64)
     private String clientMessageId;
 
+    /**
+     * Idempotency key of another service's system message (e.g. the news
+     * moderation request UUID plus channel). Unique, nullable: a retried delivery
+     * finds the first row instead of appending a duplicate warning.
+     */
+    @Column(name = "source_event_id", length = 80, unique = true)
+    private String sourceEventId;
+
     /** CLIENT / ADMIN */
     @Column(name = "direction", nullable = false, length = 10)
     private String direction;

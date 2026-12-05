@@ -8,7 +8,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
-/** Transactional data access of the author cache row (chat-app's core layer). */
+/**
+ * Transactional data access of the author cache row (chat-app's core layer).
+ */
 @Service
 public class CoreAuthorService {
 

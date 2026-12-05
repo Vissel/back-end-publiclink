@@ -190,7 +190,7 @@ public class ChatService {
             @Override
             public ChatMessageResponse process() {
                 ChatMessageModel saved = chatMessageDomain.saveSystemMessage(
-                        request.getOwnerUsername().trim(), request.getContent());
+                        request.getOwnerUsername().trim(), request.getContent(), request.getSourceEventId());
                 return ChatConvertor.toMessageResponse(saved);
             }
         });

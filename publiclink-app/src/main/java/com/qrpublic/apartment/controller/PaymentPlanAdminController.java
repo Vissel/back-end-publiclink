@@ -7,6 +7,8 @@ import com.qrpublic.apartment.paymentplan.request.CreateCatalogPlanRequest;
 import com.qrpublic.apartment.paymentplan.request.ExtendPlanRequest;
 import com.qrpublic.apartment.paymentplan.request.ListPlanUserRequest;
 import com.qrpublic.apartment.paymentplan.request.MarkPaidRequest;
+import com.qrpublic.apartment.paymentplan.request.PlanStateRequest;
+import com.qrpublic.apartment.paymentplan.request.PlanVisibilityRequest;
 import com.qrpublic.apartment.paymentplan.request.RegenerateLinkRequest;
 import com.qrpublic.apartment.paymentplan.request.RejectPlanRequest;
 import com.qrpublic.apartment.paymentplan.request.StartPlanRequest;
@@ -71,6 +73,39 @@ public class PaymentPlanAdminController {
                 return Mono.fromCallable(() -> paymentPlanAdminService.catalog())
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
+        }
+
+        /**
+         * Every catalog plan with its state and visibility, hidden and inactive rows
+         * included: the list the admin switches plans from.
+         */
+        @GetMapping("/all")
+        public Mono<ResponseEntity<PlanCatalogResponse>> allPlans() {
+                return Mono.fromCallable(() -> paymentPlanAdminService.manageCatalog())
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
+        }
+
+        /**
+         * Turns one catalog plan ACTIVE (usable) or INACTIVE (not usable) for every
+         * account. Assignments already granted keep working; only new use stops.
+         */
+        @PostMapping("/state")
+        public Mono<ResponseEntity<PlanCatalogResponse.PlanItem>> setPlanState(
+                        @RequestBody PlanStateRequest request) {
+                return Mono.fromCallable(() -> ResponseEntity.ok(paymentPlanAdminService.setPlanState(request)))
+                                .subscribeOn(Schedulers.boundedElastic());
+        }
+
+        /**
+         * Shows or hides one catalog plan in the plan listings. Display only: a
+         * hidden plan still behaves the same wherever it is already used.
+         */
+        @PostMapping("/visibility")
+        public Mono<ResponseEntity<PlanCatalogResponse.PlanItem>> setPlanVisibility(
+                        @RequestBody PlanVisibilityRequest request) {
+                return Mono.fromCallable(() -> ResponseEntity.ok(paymentPlanAdminService.setPlanVisibility(request)))
+                                .subscribeOn(Schedulers.boundedElastic());
         }
 
         /**

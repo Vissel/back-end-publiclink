@@ -145,6 +145,22 @@
     <changeSet id="048" author="thach">
         <sqlFile path="db/changelog/changeset-048-yoga-booking-active-uniqueness.sql"/>
     </changeSet>
+    <!-- Product media on disk instead of base64 in picture.data. Additive only:
+         the legacy inline column keeps working, so this release can ship before
+         any file is moved. -->
+    <changeSet id="049" author="thach">
+        <sqlFile path="db/changelog/changeset-049-create-product-media-asset.sql"/>
+    </changeSet>
+    <!-- Receiving-side receipt of a news moderation ask, so a retried delivery
+         is idempotent and the admin page can show per-channel outcomes. -->
+    <changeSet id="050" author="thach">
+        <sqlFile path="db/changelog/changeset-050-news-moderation-delivery.sql"/>
+    </changeSet>
+    <!-- Admin visibility switch of the payment plan catalog: a hidden entry
+         leaves the plan listings for everyone without changing behaviour. -->
+    <changeSet id="051" author="thach">
+        <sqlFile path="db/changelog/changeset-051-add-payment-plan-hidden.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

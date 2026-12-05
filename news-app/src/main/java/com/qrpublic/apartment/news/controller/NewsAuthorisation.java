@@ -57,7 +57,8 @@ final class NewsAuthorisation {
      */
     static void requireAuthor(String rolesHeader) {
         if (!isAuthor(rolesHeader)) {
-            throw new ApplicationException("This account is not allowed to publish posts.", 403);
+            throw new ApplicationException("This account is not allowed to publish posts.",
+                    "NOT_AUTHORISED", 403);
         }
     }
 
@@ -69,6 +70,35 @@ final class NewsAuthorisation {
             String candidate = role.trim().toLowerCase(Locale.ROOT);
             if (ROLE_ADMIN.equals(candidate) || ROLE_BADMINTON_ADMIN.equals(candidate)
                     || ROLE_WRITER.equals(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Throws 403 unless {@code rolesHeader} names an administrator.
+     *
+     * <p>
+     * This is the guard for everything that acts on OTHER people's posts and
+     * comments: deleting an arbitrary post, raising an edit/delete request,
+     * restoring a deleted post, reading the audit log and moderating a comment.
+     * A writer who happens to own a post does not pass this check — ownership is
+     * a different question, answered by the domain.
+     */
+    static void requireAdmin(String rolesHeader) {
+        if (!isAdmin(rolesHeader)) {
+            throw new ApplicationException("Only an administrator can do this.", "NOT_ADMIN", 403);
+        }
+    }
+
+    static boolean isAdmin(String rolesHeader) {
+        if (rolesHeader == null || rolesHeader.isBlank()) {
+            return false;
+        }
+        for (String role : rolesHeader.split(",")) {
+            String candidate = role.trim().toLowerCase(Locale.ROOT);
+            if (ROLE_ADMIN.equals(candidate) || ROLE_BADMINTON_ADMIN.equals(candidate)) {
                 return true;
             }
         }

@@ -95,6 +95,16 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
                         "WHERE se.envId = :envId AND se.state = true")
         int expireEnvironment(@Param("envId") String envId, @Param("now") Timestamp now);
 
+        /**
+         * Clears the closing stamp of an environment being brought back to life.
+         * ended_at is mapped updatable = false, so an entity save can never null it
+         * out and the reactivated link would still report its old end; a bulk update
+         * writes the column directly.
+         */
+        @Modifying
+        @Query("UPDATE SaleEnvironment se SET se.endedAt = NULL WHERE se.envId = :envId")
+        int clearEndedAt(@Param("envId") String envId);
+
         @Query("SELECT o.saleEnvironment.envId, COUNT(o) FROM Order o WHERE o.saleEnvironment.envId IN :ids GROUP BY o.saleEnvironment.envId")
         List<Object[]> countOrdersByEnvIds(@Param("ids") List<String> ids);
 

@@ -35,17 +35,25 @@ public final class CommentConvertor {
         dto.setAvatarUrl(avatarUrl(view.getAuthorUsername()));
         dto.setContent(view.getContent());
         dto.setDeleted(view.isDeleted());
+        dto.setDeletionReason(view.getDeletionReason());
+        dto.setDeletionReasonCode(view.getDeletionReasonCode());
+        dto.setDeletedAt(toIso(view.getDeletedAt()));
+        dto.setDeletedBy(view.getDeletedBy());
+        dto.setDeletionActorKind(view.getDeletionActorKind());
+        dto.setVersion(view.getVersion());
         dto.setCreatedAt(toIso(view.getCreatedAt()));
         dto.setEditedAt(toIso(view.getEditedAt()));
         dto.setReplyCount(view.getReplyCount());
         List<CommentView> previews = view.getPreviewReplies();
-        dto.setPreviewReplies(previews == null ? List.of() : previews.stream()
-                .map(CommentConvertor::toDTO)
-                .toList());
+        dto.setPreviewReplies(previews == null ? List.of()
+                : previews.stream()
+                        .map(CommentConvertor::toDTO)
+                        .toList());
         List<CommentAttachmentView> attachments = view.getAttachments();
-        dto.setAttachments(attachments == null ? List.of() : attachments.stream()
-                .map(CommentConvertor::toDTO)
-                .toList());
+        dto.setAttachments(attachments == null ? List.of()
+                : attachments.stream()
+                        .map(CommentConvertor::toDTO)
+                        .toList());
         return dto;
     }
 

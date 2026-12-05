@@ -23,5 +23,9 @@ public class PlanCatalogResponse {
         private String description;
         /** PRODUCT or BOOKING: the UI groups and colours the cards by it */
         private String planGroup;
+        /** ACTIVE | INACTIVE; only an ACTIVE plan can be used */
+        private String planState;
+        /** Hidden entries are left out of the plan listings for everyone */
+        private boolean hidden;
     }
 }

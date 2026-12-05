@@ -64,6 +64,10 @@ class CommentDomainTest {
         when(core.findByUuid(any())).thenAnswer(invocation -> rows.stream()
                 .filter(row -> row.getUuid() != null && row.getUuid().equals(invocation.getArgument(0)))
                 .findFirst());
+        // Mutations take the row lock; on the fake store it resolves the same row.
+        when(core.lockByUuid(any())).thenAnswer(invocation -> rows.stream()
+                .filter(row -> row.getUuid() != null && row.getUuid().equals(invocation.getArgument(0)))
+                .findFirst());
         when(core.findByIds(anyList())).thenAnswer(invocation -> rows.stream()
                 .filter(row -> ((List<Long>) invocation.getArgument(0)).contains(row.getId()))
                 .toList());

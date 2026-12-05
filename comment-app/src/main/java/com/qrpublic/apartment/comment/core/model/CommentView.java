@@ -25,6 +25,15 @@ public class CommentView {
     private String authorDisplayName;
     private String content;
     private boolean deleted;
+    /** Version the moderator's delete must echo back (stale writes are refused). */
+    private long version;
+    /** Shown in the comment's own place once it is deleted. */
+    private String deletionReason;
+    private String deletionReasonCode;
+    private Timestamp deletedAt;
+    private String deletedBy;
+    /** AUTHOR / ADMIN */
+    private String deletionActorKind;
     private Timestamp createdAt;
     private Timestamp editedAt;
     /** Root rows only: the bump key, used to build the listing cursor. */

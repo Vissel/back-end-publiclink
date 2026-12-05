@@ -29,7 +29,39 @@ public class PostDTO {
     private boolean deleted;
     /** ISO-8601 creation time, displayed next to the author. */
     private String createdAt;
-    /** Non-null once the author edited the post ("(edited)" marker). */
+    /** Non-null once the author edited the post (last-edit datetime on screen). */
     private String editedAt;
+    /** Image-only subset of media, kept for older clients during the transition. */
     private List<PostImageDTO> images;
+    /** Every active attachment in display order (images, videos, files). */
+    private List<MediaDTO> media;
+
+    /** Optimistic version the client MUST echo back on edit/delete/restore. */
+    private long version;
+    /** Moves only on a real content change; a no-op save leaves it. */
+    private int contentRevision;
+    /** Last account that actually changed the content. */
+    private String lastEditedBy;
+
+    /** Soft-deletion story; on a deleted post this is all a reader gets. */
+    private String deletedAt;
+    private String deletedBy;
+    /** AUTHOR / ADMIN / SYSTEM */
+    private String deletedActorKind;
+    private String deletionReason;
+    private String deletionReasonCode;
+    private int deletionGeneration;
+    /** deletedAt + 24h; the admin restore window; null while the post is live. */
+    private String restoreUntil;
+    /** createdAt + 12h; the poster's own delete window; null once it has passed. */
+    private String posterDeleteDeadline;
+
+    /** Server-computed capabilities for THIS caller. */
+    private boolean canEdit;
+    private boolean canDelete;
+    private boolean canRequestModeration;
+    private boolean canRestore;
+
+    /** The post's one open moderation ask, when there is one. */
+    private PendingRequestDTO pendingRequest;
 }

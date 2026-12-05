@@ -126,6 +126,31 @@ public final class ProductMediaValidator {
         return normalized;
     }
 
+    /**
+     * The type a data URI declares, without validating it: {@link #validate}
+     * stays the place that rejects an unsupported or mismatched MIME type. This
+     * exists so a caller can label media it is only passing along - the legacy
+     * inline list, for instance, whose items arrive without a mediaType.
+     *
+     * @return IMAGE, VIDEO, or null when the payload says nothing readable
+     */
+    public static String mediaTypeOf(String data) {
+        if (data == null || !data.regionMatches(true, 0, "data:", 0, 5)) {
+            return null;
+        }
+        int comma = data.indexOf(',');
+        if (comma < 0) {
+            return null;
+        }
+        String header = data.substring(5, comma).toLowerCase(Locale.ROOT);
+        int separator = header.indexOf(';');
+        String mimeType = separator < 0 ? header : header.substring(0, separator);
+        if (mimeType.startsWith("video/")) {
+            return VIDEO;
+        }
+        return mimeType.startsWith("image/") ? IMAGE : null;
+    }
+
     public record NormalizedMedia(String data, String mediaType, String mimeType) {
     }
 }

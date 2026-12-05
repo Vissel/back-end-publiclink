@@ -14,4 +14,13 @@
     <changeSet id="001" author="thach">
         <sqlFile path="db/changelog/changeset-001-create-comment.sql"/>
     </changeSet>
+
+    <!--
+      Moderation reasons, the actor behind each deletion and the append-only
+      moderator event log. Additive: historical deleted rows keep their generic
+      placeholder.
+    -->
+    <changeSet id="002" author="thach">
+        <sqlFile path="db/changelog/changeset-002-comment-moderation.sql"/>
+    </changeSet>
 </databaseChangeLog>

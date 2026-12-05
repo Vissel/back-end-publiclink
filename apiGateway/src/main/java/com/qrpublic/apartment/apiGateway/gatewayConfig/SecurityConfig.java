@@ -118,6 +118,16 @@ public class SecurityConfig {
                                                 // service only; the comment-app routes are reachable directly.
                                                 .pathMatchers("/comment/internal/**")
                                                 .denyAll()
+                                                // News service-to-service surface (comment-app asking whether the
+                                                // post behind a thread is still live). Same reasoning: denied at
+                                                // the gateway so only the protected network can call it.
+                                                .pathMatchers("/news/internal/**")
+                                                .denyAll()
+                                                // publiclink-app's service-to-service surface (news-app handing
+                                                // over a moderation ask for the notification/chat/email
+                                                // fan-out). Never reachable through the public gateway.
+                                                .pathMatchers("/publiclink/internal/**")
+                                                .denyAll()
                                                 // Local-only admin password change: an operator curl on the server
                                                 // itself,
                                                 // never a browser. Denied here so that not even an Admin JWT can reach
@@ -152,6 +162,12 @@ public class SecurityConfig {
                                                 // same reasoning as above, the plain-user post routes stay on
                                                 // the authenticated catch-all.
                                                 .pathMatchers("/news/api/v1/admin/**")
+                                                .hasAnyAuthority(Role.adminAuthorities())
+                                                // Comment moderation (delete a comment in any post with a
+                                                // reason). Sellers hold a valid JWT too, so the admin
+                                                // authorities have to be required here; comment-app also
+                                                // re-checks the role before reading the body.
+                                                .pathMatchers("/comment/api/v1/admin/**")
                                                 .hasAnyAuthority(Role.adminAuthorities())
                                                 // Authoring a news post needs WRITER, or an admin role.
                                                 // Today any signed-in account could post, because this

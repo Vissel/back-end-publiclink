@@ -14,4 +14,13 @@
     <changeSet id="001" author="thach">
         <sqlFile path="db/changelog/changeset-001-create-news.sql"/>
     </changeSet>
+
+    <!--
+      Moderation requests, reasoned soft deletion, editable media and the
+      audit/outbox tables. Additive: news_image stays in place (read-only) and
+      its rows are copied into news_media.
+    -->
+    <changeSet id="002" author="thach">
+        <sqlFile path="db/changelog/changeset-002-news-moderation-media.sql"/>
+    </changeSet>
 </databaseChangeLog>

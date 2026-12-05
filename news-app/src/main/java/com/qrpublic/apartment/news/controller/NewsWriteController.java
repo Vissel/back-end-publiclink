@@ -1,9 +1,11 @@
 package com.qrpublic.apartment.news.controller;
 
+import com.qrpublic.apartment.news.core.model.ActorKind;
 import com.qrpublic.apartment.news.core.model.PostType;
-import com.qrpublic.apartment.news.domain.ImageUploadPayload;
+import com.qrpublic.apartment.news.domain.MediaUploadPayload;
 import com.qrpublic.apartment.news.exception.ApplicationException;
 import com.qrpublic.apartment.news.request.CreatePostRequest;
+import com.qrpublic.apartment.news.request.DeletePostRequest;
 import com.qrpublic.apartment.news.request.EditPostRequest;
 import com.qrpublic.apartment.news.response.PostDTO;
 import com.qrpublic.apartment.news.service.NewsService;
@@ -27,107 +29,185 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.Arrays;
+import java.util.List;
+
 /**
  * Authenticated write half of the news API: creating, editing and deleting a
- * post. These paths are NOT in the gateway permit-all list, and the gateway
- * additionally restricts them to the Admin/WRITER authorities, so reaching them
- * already required both a valid JWT and a role allowed to publish;
- * {@link NewsAuthorisation} re-checks that role as a second layer. The author
- * is
- * taken ONLY from the
- * gateway-forwarded X-User-ID header (inbound values of that header are
- * stripped
- * by the gateway, so it cannot be forged) — never from the body.
+ * post.
  *
- * Voting is deliberately absent: liking needs no account, so it lives with the
- * other public surface in {@link PublicNewsController}, under its own voter
- * key.
+ * <p>
+ * These paths are NOT in the gateway permit-all list, and the gateway
+ * additionally restricts them to the Admin/Badminton_Admin/WRITER authorities,
+ * so reaching them already required both a valid JWT and a role allowed to
+ * publish. {@link NewsAuthorisation} re-checks that role BEFORE a single upload
+ * byte is read, which is the second layer the plan requires: an account that
+ * may not publish cannot make this service buffer fifty megabytes just to be
+ * refused at the end.
  *
- * Everything here is the plain-user surface: NEWS posts. Guidelines share the
- * edit/delete routes below (author-only rules cover the admin case) but are
- * created only through {@link NewsAdminController}.
+ * <p>
+ * The author is taken ONLY from the gateway-forwarded X-User-ID header (inbound
+ * values are stripped by the gateway, so it cannot be forged) — never from the
+ * body.
+ *
+ * <p>
+ * An administrator using these routes acts as ADMIN (no 12 hour window, may
+ * touch anybody's post); everyone else acts as AUTHOR and the domain enforces
+ * ownership. An admin who happens to own the post is treated as the poster for
+ * the purpose of satisfying their own moderation ask — that decision lives in
+ * the domain, which is the only layer that knows the row's author.
  */
 @Slf4j
 @RestController
 @RequestMapping("/api/v1/posts")
 public class NewsWriteController {
 
-        private static final String USER_ID_HEADER = "X-User-ID";
+    private static final String USER_ID_HEADER = "X-User-ID";
 
-        @Autowired
-        NewsService newsService;
+    @Autowired
+    NewsService newsService;
 
-        /** Hard ceiling while reading one multipart upload into memory. */
-        @Value("${news.max-image-bytes:8388608}")
-        private int maxUploadBytes;
+    /**
+     * Hard ceiling while reading one multipart upload into memory. This is the
+     * largest single attachment the product allows (a video); the media domain
+     * then applies the tighter per-kind limit.
+     */
+    @Value("${news.max-video-bytes:52428800}")
+    private long maxUploadBytes;
 
-        /**
-         * Posts a NEWS entry with 0..4 images. Plain form fields arrive as parts,
-         * files as FileParts; every file is capped during read, then the image
-         * domain re-validates kind, magic bytes and size.
-         *
-         * <p>
-         * The author needs the WRITER (or Admin) role. That is checked before a
-         * single upload byte is read, so an account that may not publish cannot make
-         * this service buffer eight megabytes per file just to be refused at the end.
-         */
-        @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-        public Mono<ResponseEntity<PostDTO>> create(
-                        @RequestPart("title") String title,
-                        @RequestPart(value = "body", required = false) String body,
-                        @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
-                        @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles,
-                        @RequestPart(value = "files", required = false) Flux<FilePart> files) {
-                try {
-                        NewsAuthorisation.requireAuthor(roles);
-                } catch (ApplicationException error) {
-                        return Mono.just(NewsImageHttp.error(error));
-                }
-                // flatMap keeps upload order (concurrency 1) and unwraps the read Mono.
-                Flux<ImageUploadPayload> reads = files == null
-                                ? Flux.empty()
-                                : files.flatMap(file -> NewsImageHttp.readCapped(file, maxUploadBytes), 1);
-                return reads
-                                .collectList()
-                                .flatMap(uploads -> Mono.fromCallable(() -> newsService.create(
-                                                PostType.NEWS, buildRequest(title, body), uploads, caller))
-                                                .subscribeOn(Schedulers.boundedElastic()))
-                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity)
-                                .onErrorResume(ApplicationException.class,
-                                                error -> Mono.just(NewsImageHttp.error(error)));
+    /** Posts a NEWS entry with 0..N attachments. */
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Mono<ResponseEntity<PostDTO>> create(
+            @RequestPart("title") String title,
+            @RequestPart(value = "body", required = false) String body,
+            @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
+            @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles,
+            @RequestPart(value = "files", required = false) Flux<FilePart> files) {
+        try {
+            NewsAuthorisation.requireAuthor(roles);
+        } catch (ApplicationException error) {
+            return Mono.just(ApiErrors.of(error));
         }
+        Flux<MediaUploadPayload> reads = files == null
+                ? Flux.empty()
+                : files.flatMap(file -> NewsImageHttp.readCapped(file, maxUploadBytes), 1);
+        return reads
+                .collectList()
+                .flatMap(uploads -> Mono.fromCallable(() -> newsService.create(
+                        PostType.NEWS, buildCreateRequest(title, body), uploads, caller))
+                        .subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity)
+                .onErrorResume(ApplicationException.class, error -> Mono.just(ApiErrors.of(error)));
+    }
 
-        /** Author-only title/body edit. */
-        @PutMapping("/{uuid}")
-        public Mono<ResponseEntity<PostDTO>> edit(
-                        @PathVariable String uuid,
-                        @RequestBody EditPostRequest request,
-                        @RequestHeader(value = USER_ID_HEADER, required = false) String caller) {
-                return Mono.fromCallable(() -> newsService.edit(uuid, request, caller))
-                                .subscribeOn(Schedulers.boundedElastic())
-                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
-        }
+    /** JSON title/body edit (no new files); existing media is preserved. */
+    @PutMapping(path = "/{uuid}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ResponseEntity<PostDTO>> editJson(
+            @PathVariable String uuid,
+            @RequestBody EditPostRequest request,
+            @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
+            @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles) {
+        return editInternal(uuid, request, List.of(), caller, roles);
+    }
 
-        /**
-         * Author-only soft delete; the thread and link stay explainable.
-         */
-        @DeleteMapping("/{uuid}")
-        public Mono<ResponseEntity<Void>> delete(
-                        @PathVariable String uuid,
-                        @RequestHeader(value = USER_ID_HEADER, required = false) String caller) {
-                return Mono.fromCallable(() -> newsService.delete(uuid, caller))
-                                .subscribeOn(Schedulers.boundedElastic())
-                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
-        }
+    /**
+     * Multipart edit: title/body, the desired order of retained attachments and
+     * any new uploads. An empty {@code retainedMediaUuids} part removes every
+     * existing attachment; omitting the part keeps them.
+     */
+    @PutMapping(path = "/{uuid}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Mono<ResponseEntity<PostDTO>> editMultipart(
+            @PathVariable String uuid,
+            @RequestPart("title") String title,
+            @RequestPart(value = "body", required = false) String body,
+            @RequestPart(value = "expectedVersion", required = false) String expectedVersion,
+            @RequestPart(value = "retainedMediaUuids", required = false) String retainedCsv,
+            @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
+            @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles,
+            @RequestPart(value = "files", required = false) Flux<FilePart> files) {
+        EditPostRequest request = new EditPostRequest();
+        request.setTitle(title);
+        request.setBody(body);
+        request.setExpectedVersion(parseVersion(expectedVersion));
+        request.setRetainedMediaUuids(parseUuids(retainedCsv));
+        Flux<MediaUploadPayload> reads = files == null
+                ? Flux.empty()
+                : files.flatMap(file -> NewsImageHttp.readCapped(file, maxUploadBytes), 1);
+        return reads
+                .collectList()
+                .flatMap(uploads -> editInternal(uuid, request, uploads, caller, roles));
+    }
 
-        private static CreatePostRequest buildRequest(String title, String body) {
-                CreatePostRequest request = new CreatePostRequest();
-                request.setTitle(blankToNull(title));
-                request.setBody(body);
-                return request;
+    /**
+     * Soft delete with a reason; the poster's 12 hour window is enforced
+     * server-side.
+     */
+    @DeleteMapping("/{uuid}")
+    public Mono<ResponseEntity<PostDTO>> delete(
+            @PathVariable String uuid,
+            @RequestBody DeletePostRequest request,
+            @RequestHeader(value = USER_ID_HEADER, required = false) String caller,
+            @RequestHeader(value = NewsAuthorisation.ROLES_HEADER, required = false) String roles) {
+        try {
+            NewsAuthorisation.requireAuthor(roles);
+        } catch (ApplicationException error) {
+            return Mono.just(ApiErrors.of(error));
         }
+        ActorKind kind = NewsAuthorisation.isAdmin(roles) ? ActorKind.ADMIN : ActorKind.AUTHOR;
+        return Mono.fromCallable(() -> newsService.delete(uuid, request, caller, kind))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity)
+                .onErrorResume(ApplicationException.class, error -> Mono.just(ApiErrors.of(error)));
+    }
 
-        private static String blankToNull(String value) {
-                return value == null || value.isBlank() ? null : value;
+    private Mono<ResponseEntity<PostDTO>> editInternal(String uuid, EditPostRequest request,
+            List<MediaUploadPayload> uploads, String caller, String roles) {
+        try {
+            NewsAuthorisation.requireAuthor(roles);
+        } catch (ApplicationException error) {
+            return Mono.just(ApiErrors.of(error));
         }
+        ActorKind kind = NewsAuthorisation.isAdmin(roles) ? ActorKind.ADMIN : ActorKind.AUTHOR;
+        return Mono.fromCallable(() -> newsService.edit(uuid, request, uploads, caller, kind))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity)
+                .onErrorResume(ApplicationException.class, error -> Mono.just(ApiErrors.of(error)));
+    }
+
+    private static CreatePostRequest buildCreateRequest(String title, String body) {
+        CreatePostRequest request = new CreatePostRequest();
+        request.setTitle(blankToNull(title));
+        request.setBody(body);
+        return request;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private static Long parseVersion(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("expectedVersion must be a number.");
+        }
+    }
+
+    /** Comma-separated uuids; an explicitly empty part means "remove all". */
+    private static List<String> parseUuids(String csv) {
+        if (csv == null) {
+            return null;
+        }
+        String trimmed = csv.trim();
+        if (trimmed.isEmpty()) {
+            return List.of();
+        }
+        return Arrays.stream(trimmed.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .toList();
+    }
 }

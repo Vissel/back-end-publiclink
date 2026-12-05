@@ -178,9 +178,29 @@ public class ChatMessageDomain {
      * its unread badge current.
      */
     public ChatMessageModel saveSystemMessage(String ownerUsername, String content) {
+        return saveSystemMessage(ownerUsername, content, null);
+    }
+
+    /**
+     * System message with an optional idempotency key from the producing service.
+     *
+     * <p>
+     * When the key is present and a message already carries it, that message is
+     * returned instead of appending a second copy: another service's retry after
+     * an ambiguous failure must not show the poster the same warning twice.
+     */
+    public ChatMessageModel saveSystemMessage(String ownerUsername, String content, String sourceEventId) {
         String owner = ownerUsername == null ? null : ownerUsername.trim();
         if (owner == null || owner.isBlank()) {
             throw new ApplicationException("Owner username is required.", 400);
+        }
+        if (sourceEventId != null && !sourceEventId.isBlank()) {
+            var existing = coreChatService.findMessageBySourceEventId(sourceEventId);
+            if (existing.isPresent()) {
+                log.info("System message for source event {} already exists (messageId={}); returning it",
+                        sourceEventId, existing.get().getId());
+                return existing.get();
+            }
         }
         String messageContent = clip(content);
 
@@ -189,7 +209,7 @@ public class ChatMessageDomain {
                 .orElseGet(() -> createSystemConversation(owner));
 
         ChatMessageModel saved = coreChatService.saveMessage(conversation.getId(), ChatDirectionEnum.ADMIN,
-                messageContent, null, null);
+                messageContent, null, null, sourceEventId);
         ChatMessageModel sent = coreChatService.advanceStatus(saved.getId(), ChatStatusEnum.SENT, null, null)
                 .orElseThrow(() -> new IllegalStateException(
                         "System chat message not found after save: " + saved.getId()));

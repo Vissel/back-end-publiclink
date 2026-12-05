@@ -14,6 +14,7 @@ import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
 import com.qrpublic.apartment.yoga.request.SellerPlanUpsertRequest;
+import com.qrpublic.apartment.yoga.request.YogaBookingPaymentRequest;
 import com.qrpublic.apartment.yoga.request.YogaBookingToggleRequest;
 import com.qrpublic.apartment.yoga.request.YogaClassCopyRequest;
 import com.qrpublic.apartment.yoga.request.YogaClassUpsertRequest;
@@ -353,6 +354,38 @@ public class YogaSellerService {
 
     public Result<YogaResultResponse<YogaBookingModel>> toggleBookingForAdmin(YogaBookingToggleRequest request) {
         return toggleBooking(request, ownerOf(request == null ? null : request.getToken()));
+    }
+
+    /**
+     * Seller's second dialog step after booking on a buyer's behalf: a pure
+     * paid/not-paid correction that leaves attendance untouched.
+     */
+    public Result<YogaResultResponse<YogaBookingModel>> setPayment(YogaBookingPaymentRequest request,
+            String sellerUsername) {
+        return publicLinkServiceTemplate.execute(
+                new ProcessCallback<YogaBookingPaymentRequest, YogaResultResponse<YogaBookingModel>>() {
+                    @Override
+                    public YogaBookingPaymentRequest getRequest() {
+                        return request;
+                    }
+
+                    @Override
+                    public void preProcess(YogaBookingPaymentRequest req) {
+                        Assert.hasText(req.getToken(), "Link token is required.");
+                        Assert.hasText(req.getBookingCode(), "Booking code is required.");
+                        Assert.notNull(req.getPaid(), "A payment status is required.");
+                    }
+
+                    @Override
+                    public YogaResultResponse<YogaBookingModel> process() {
+                        return YogaResultResponse.of(yogaBookingDomain.setPaid(request.getToken(),
+                                sellerUsername, request.getBookingCode(), Boolean.TRUE.equals(request.getPaid())));
+                    }
+                });
+    }
+
+    public Result<YogaResultResponse<YogaBookingModel>> setPaymentForAdmin(YogaBookingPaymentRequest request) {
+        return setPayment(request, ownerOf(request == null ? null : request.getToken()));
     }
 
     private String ownerOf(String token) {

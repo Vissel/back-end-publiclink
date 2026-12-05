@@ -60,6 +60,32 @@ public class CommentEntity {
     @Column(name = "deleted", nullable = false)
     private boolean deleted;
 
+    /**
+     * Monotonic version of the comment's own state, bumped by every edit and
+     * deletion. A moderator's delete carries the version the admin saw, so a
+     * stale edit can never revive a comment that was removed meanwhile.
+     */
+    @Column(name = "version", nullable = false)
+    private long version;
+
+    /** Shown in the comment's own place once it is deleted. */
+    @Column(name = "deletion_reason", length = 2000)
+    private String deletionReason;
+
+    /** INAPPROPRIATE / CUSTOM / AUTHOR_DELETED */
+    @Column(name = "deletion_reason_code", length = 40)
+    private String deletionReasonCode;
+
+    @Column(name = "deleted_at")
+    private Timestamp deletedAt;
+
+    @Column(name = "deleted_by", length = 100)
+    private String deletedBy;
+
+    /** AUTHOR / ADMIN */
+    @Column(name = "deletion_actor_kind", length = 20)
+    private String deletionActorKind;
+
     @Column(name = "edited_at")
     private Timestamp editedAt;
 

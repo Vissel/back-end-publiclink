@@ -66,6 +66,47 @@ public class NewsPostEntity {
     @Column(name = "edited_at")
     private Timestamp editedAt;
 
+    /**
+     * Optimistic version of the CONTENT/lifecycle state, bumped by every
+     * guarded content or deletion update. Deliberately not a JPA {@code @Version}:
+     * the vote and share counters are moved by their own bulk UPDATEs, and an
+     * automatic version bump there would turn unrelated concurrent votes into
+     * failed edits. Writes here compare the value they were shown instead.
+     */
+    @Column(name = "version", nullable = false)
+    private long version;
+
+    /** Bumped only by a real title/body/media change; no-op saves leave it. */
+    @Column(name = "content_revision", nullable = false)
+    private int contentRevision;
+
+    /** Last account that actually changed the content (may differ from author). */
+    @Column(name = "last_edited_by", length = 100)
+    private String lastEditedBy;
+
+    /** Soft-deletion story; a deleted post renders only these fields. */
+    @Column(name = "deleted_at")
+    private Timestamp deletedAt;
+
+    @Column(name = "deleted_by", length = 100)
+    private String deletedBy;
+
+    /** AUTHOR / ADMIN / SYSTEM (see ActorKind). */
+    @Column(name = "deleted_actor_kind", length = 20)
+    private String deletedActorKind;
+
+    @Column(name = "deletion_reason", length = 2000)
+    private String deletionReason;
+
+    @Column(name = "deletion_reason_code", length = 40)
+    private String deletionReasonCode;
+
+    /**
+     * Incremented on each delete; a stale restore must not resurrect a newer one.
+     */
+    @Column(name = "deletion_generation", nullable = false)
+    private int deletionGeneration;
+
     /** Insert-only: written by the application, readable right after save. */
     @Column(name = "created_at", updatable = false)
     private Timestamp createdAt;

@@ -1,8 +1,10 @@
 package com.qrpublic.apartment.news.repository;
 
 import com.qrpublic.apartment.news.entity.NewsPostEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -72,4 +74,104 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsPostEntity p SET p.shareCount = p.shareCount + 1 WHERE p.id = :postId")
         int incrementShare(@Param("postId") Long postId);
+
+        // ------------------------------------------------------------ paging
+
+        /** Total live NEWS rows; the real denominator of the numbered pager. */
+        @Query("SELECT COUNT(p) FROM NewsPostEntity p WHERE p.postType = 'NEWS' AND p.deleted = false")
+        long countLiveNews();
+
+        // ------------------------------------------------------ row locking
+
+        /**
+         * Locks one post for the duration of the mutation transaction. Every
+         * content/lifecycle write path takes this lock FIRST, before touching a
+         * moderation request, so delete/restore/edit and the deadline worker can
+         * never interleave on the same post.
+         */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT p FROM NewsPostEntity p WHERE p.id = :id")
+        Optional<NewsPostEntity> lockById(@Param("id") Long id);
+
+        // -------------------------------------------------- guarded changes
+
+        /**
+         * Content edit guarded by the version the caller was shown. A no-op save
+         * (same title/body, same media) never reaches this method, so it cannot
+         * bump content_revision and therefore cannot fulfil a moderation ask.
+         */
+        @Modifying(flushAutomatically = true, clearAutomatically = true)
+        @Query("UPDATE NewsPostEntity p SET p.title = :title, p.body = :body, "
+                        + "p.editedAt = :now, p.lastEditedBy = :actor, "
+                        + "p.version = p.version + 1, p.contentRevision = p.contentRevision + 1 "
+                        + "WHERE p.id = :postId AND p.version = :expectedVersion AND p.deleted = false")
+        int updateContent(@Param("postId") Long postId,
+                        @Param("title") String title,
+                        @Param("body") String body,
+                        @Param("actor") String actor,
+                        @Param("now") Timestamp now,
+                        @Param("expectedVersion") long expectedVersion);
+
+        /**
+         * Soft delete with the full deletion story. Content and media are kept
+         * (the old implementation erased the body) so the post can be restored
+         * inside the 24 hour window and so its direct link can explain itself.
+         */
+        @Modifying(flushAutomatically = true, clearAutomatically = true)
+        @Query("UPDATE NewsPostEntity p SET p.deleted = true, p.deletedAt = :now, "
+                        + "p.deletedBy = :actor, p.deletedActorKind = :actorKind, "
+                        + "p.deletionReason = :reason, p.deletionReasonCode = :reasonCode, "
+                        + "p.deletionGeneration = p.deletionGeneration + 1, p.version = p.version + 1 "
+                        + "WHERE p.id = :postId AND p.deleted = false AND p.version = :expectedVersion")
+        int markDeleted(@Param("postId") Long postId,
+                        @Param("actor") String actor,
+                        @Param("actorKind") String actorKind,
+                        @Param("reason") String reason,
+                        @Param("reasonCode") String reasonCode,
+                        @Param("now") Timestamp now,
+                        @Param("expectedVersion") long expectedVersion);
+
+        /**
+         * Undo a soft delete. The deletion generation is part of the guard so a
+         * restore queued against an older deletion can never resurrect a row that
+         * was deleted again in the meantime.
+         */
+        @Modifying(flushAutomatically = true, clearAutomatically = true)
+        @Query("UPDATE NewsPostEntity p SET p.deleted = false, p.deletedAt = NULL, p.deletedBy = NULL, "
+                        + "p.deletedActorKind = NULL, p.deletionReason = NULL, p.deletionReasonCode = NULL, "
+                        + "p.version = p.version + 1 "
+                        + "WHERE p.id = :postId AND p.deleted = true "
+                        + "AND p.deletionGeneration = :generation AND p.version = :expectedVersion")
+        int restore(@Param("postId") Long postId,
+                        @Param("generation") int generation,
+                        @Param("expectedVersion") long expectedVersion);
+
+        // ----------------------------------------------------- admin listing
+
+        /**
+         * Management listing with optional type/author/deleted filters; empty
+         * strings mean "any". Kept as strings because comparing a nullable
+         * boolean parameter is exactly where Hibernate 6 gets untyped.
+         */
+        @Query("SELECT p FROM NewsPostEntity p "
+                        + "WHERE (:typeFilter = '' OR p.postType = :typeFilter) "
+                        + "AND (:authorFilter = '' OR p.authorUsername = :authorFilter) "
+                        + "AND (:deletedFilter = 'ALL' "
+                        + "     OR (:deletedFilter = 'DELETED' AND p.deleted = true) "
+                        + "     OR (:deletedFilter = 'LIVE' AND p.deleted = false)) "
+                        + "ORDER BY p.createdAt DESC, p.id DESC")
+        List<NewsPostEntity> findAdminPage(@Param("typeFilter") String typeFilter,
+                        @Param("authorFilter") String authorFilter,
+                        @Param("deletedFilter") String deletedFilter,
+                        Pageable pageable);
+
+        @Query("SELECT COUNT(p) FROM NewsPostEntity p "
+                        + "WHERE (:typeFilter = '' OR p.postType = :typeFilter) "
+                        + "AND (:authorFilter = '' OR p.authorUsername = :authorFilter) "
+                        + "AND (:deletedFilter = 'ALL' "
+                        + "     OR (:deletedFilter = 'DELETED' AND p.deleted = true) "
+                        + "     OR (:deletedFilter = 'LIVE' AND p.deleted = false))")
+        long countAdminPage(@Param("typeFilter") String typeFilter,
+                        @Param("authorFilter") String authorFilter,
+                        @Param("deletedFilter") String deletedFilter);
 }

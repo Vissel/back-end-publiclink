@@ -144,8 +144,11 @@ public class YogaBookingDomain {
                 boolean past = date.isBefore(today)
                         || (date.isEqual(today) && !LocalTime.parse(yogaClass.getStartTime()).isAfter(nowTime));
                 java.time.Instant startInstant = yogaEnvAccess.occurrenceStart(date, yogaClass.getStartTime());
-                String startsAt = startInstant == null ? null
-                        : startInstant.atZone(YogaEnvAccess.SCHEDULE_ZONE).toString();
+                // Emit a plain ISO-8601 instant. A zoned form such as
+                // "2026-12-04T06:00+07:00[Asia/Ho_Chi_Minh]" is NOT parseable by
+                // JavaScript's Date, which silently turned every comparison into
+                // NaN and kept already-finished classes looking bookable.
+                String startsAt = startInstant == null ? null : startInstant.toString();
                 YogaBookingModel mine = myBookings.get(key);
                 occurrences.add(YogaOccurrenceModel.builder()
                         .classCode(yogaClass.getClassCode())
@@ -343,6 +346,49 @@ public class YogaBookingDomain {
             throw new ApplicationException("Booking does not belong to this page.", 403);
         }
         return coreYogaBookingService.toggle(bookingCode, paid, attended);
+    }
+
+    /**
+     * Seller's second dialog step: did the buyer pay? Attendance is left
+     * untouched, and the page-ownership rule is the same as the toggle above.
+     */
+    @Transactional
+    public YogaBookingModel setPaid(String token, String sellerUsername, String bookingCode, boolean paid) {
+        YogaEnvModel env = yogaEnvAccess.resolveForSeller(token, sellerUsername);
+        YogaBookingModel booking = coreYogaBookingService.findByCode(bookingCode);
+        YogaClassModel yogaClass = coreYogaClassService.findByCode(booking.getClassCode());
+        if (!env.getEnvId().equals(yogaClass.getEnvId())) {
+            throw new ApplicationException("Booking does not belong to this page.", 403);
+        }
+        return coreYogaBookingService.setPaid(bookingCode, paid, sellerUsername);
+    }
+
+    /**
+     * Buyer self-report of a transfer payment. The link only has to be
+     * signature-valid (an expired sale window must not strand a booking that
+     * was already saved), but the booking must still belong to this page:
+     * a code guessed from another product is refused after the ownership
+     * check inside the core layer.
+     */
+    @Transactional
+    public YogaBookingModel confirmPayment(String token, String bookingCode, String confirmToken,
+            String callerUsername) {
+        if (bookingCode == null || bookingCode.isBlank()) {
+            throw new ApplicationException("Booking code is required.", 400);
+        }
+        YogaEnvModel env = yogaEnvAccess.resolveForRead(token);
+        YogaBookingModel booking = coreYogaBookingService.findByCode(bookingCode);
+        YogaClassModel yogaClass = coreYogaClassService.findByCode(booking.getClassCode());
+        if (!env.getEnvId().equals(yogaClass.getEnvId())) {
+            throw new ApplicationException("Booking does not belong to this page.", 403);
+        }
+        return coreYogaBookingService.confirmPaid(bookingCode, callerUsername, confirmToken);
+    }
+
+    /** Single-use guest capability; only issued for an open, unpaid booking. */
+    @Transactional
+    public String issueConfirmCapability(String bookingCode) {
+        return coreYogaBookingService.issueConfirmCapability(bookingCode);
     }
 
     /** Buyer-facing: open bookings of the caller inside this environment. */

@@ -4,7 +4,9 @@ import com.qrpublic.apartment.comment.core.model.AttachmentKind;
 import com.qrpublic.apartment.comment.core.model.CommentAttachmentModel;
 import com.qrpublic.apartment.comment.entity.CommentAttachmentEntity;
 import com.qrpublic.apartment.comment.entity.CommentEntity;
+import com.qrpublic.apartment.comment.entity.CommentModerationEventEntity;
 import com.qrpublic.apartment.comment.repository.CommentAttachmentRepository;
+import com.qrpublic.apartment.comment.repository.CommentModerationEventRepository;
 import com.qrpublic.apartment.comment.repository.CommentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -30,12 +32,38 @@ public class CoreCommentService {
     @Autowired
     private CommentAttachmentRepository attachmentRepository;
 
+    @Autowired
+    private CommentModerationEventRepository eventRepository;
+
     @Transactional(readOnly = true)
     public Optional<CommentEntity> findByUuid(String uuid) {
         if (uuid == null || uuid.isBlank()) {
             return Optional.empty();
         }
         return commentRepository.findByUuid(uuid);
+    }
+
+    /**
+     * The comment row, write-locked. Used by every mutation that must not race a
+     * moderator delete on the same row.
+     */
+    @Transactional
+    public Optional<CommentEntity> lockByUuid(String uuid) {
+        if (uuid == null || uuid.isBlank()) {
+            return Optional.empty();
+        }
+        return commentRepository.lockByUuid(uuid);
+    }
+
+    /** Appends one moderation audit row (never updated, never deleted). */
+    @Transactional
+    public CommentModerationEventEntity saveEvent(CommentModerationEventEntity event) {
+        return eventRepository.save(event);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CommentModerationEventEntity> findEvents(Long commentId) {
+        return eventRepository.findByCommentIdOrderByOccurredAtDescIdDesc(commentId);
     }
 
     @Transactional(readOnly = true)

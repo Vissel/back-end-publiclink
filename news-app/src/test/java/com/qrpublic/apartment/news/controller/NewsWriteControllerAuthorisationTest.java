@@ -152,10 +152,16 @@ class NewsWriteControllerAuthorisationTest {
         post("BADMINTON_ADMIN").expectStatus().isOk();
     }
 
+    /**
+     * A refusal must be explainable. The previous behaviour was a bare 403 with
+     * an empty body, which left the browser unable to say WHY the button did
+     * nothing; the reason now travels as a stable code the UI localises.
+     */
     @Test
-    void aRefusalSendsBackNoBody() {
+    void aRefusalCarriesAStableCodeTheBrowserCanExplain() {
         post("SELLER")
                 .expectStatus().isForbidden()
-                .expectBody().isEmpty();
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("NOT_AUTHORISED");
     }
 }

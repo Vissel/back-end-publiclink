@@ -9,6 +9,7 @@ import com.qrpublic.apartment.core.model.YogaEnvModel;
 import com.qrpublic.apartment.service.YogaSellerService;
 import com.qrpublic.apartment.template.ResponseEntityConvertor;
 import com.qrpublic.apartment.yoga.request.SellerPlanUpsertRequest;
+import com.qrpublic.apartment.yoga.request.YogaBookingPaymentRequest;
 import com.qrpublic.apartment.yoga.request.YogaBookingToggleRequest;
 import com.qrpublic.apartment.yoga.request.YogaClassCopyRequest;
 import com.qrpublic.apartment.yoga.request.YogaClassUpsertRequest;
@@ -137,6 +138,16 @@ public class YogaSellerController {
                         @RequestBody YogaBookingToggleRequest request,
                         @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String seller) {
                 return Mono.fromCallable(() -> yogaSellerService.toggleBooking(request, seller))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
+        }
+
+        /** Paid / Not paid answer to the post-booking dialog. Attendance is kept. */
+        @PostMapping("/booking/payment")
+        public Mono<ResponseEntity<YogaResultResponse<YogaBookingModel>>> setBookingPayment(
+                        @RequestBody YogaBookingPaymentRequest request,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String seller) {
+                return Mono.fromCallable(() -> yogaSellerService.setPayment(request, seller))
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
         }

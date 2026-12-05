@@ -30,6 +30,15 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             "WHERE p.request.reqId = :requestId")
     List<Product> findProductsWithPicturesByRequestId(@Param("requestId") Long requestId);
 
+    /**
+     * The product rows of a request WITHOUT any media, for a reference-mode sale
+     * page: the gallery comes from PictureRepository.findMetadataByRequestId
+     * instead, so no LONGTEXT is read. The picture collection stays lazy here and
+     * must not be touched by that code path.
+     */
+    @Query("SELECT p FROM Product p WHERE p.request.reqId = :requestId ORDER BY p.productId")
+    List<Product> findProductsForMediaReferenceRead(@Param("requestId") Long requestId);
+
     @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.listPicProMap WHERE p.productId = :productId")
     Optional<Product> findByIdWithPicMaps(@Param("productId") Long productId);
 }

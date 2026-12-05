@@ -2,11 +2,19 @@ package com.qrpublic.apartment.news;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * News service: the community feed — posts by any logged-in user, admin
- * guidelines pinned on top, Reddit-style up/down votes, share counts and up
- * to four images per post laid out from their natural dimensions.
+ * News service: the community feed — posts by any authoring account, admin
+ * guidelines pinned on top, Reddit-style up/down votes, share counts and up to
+ * four attachments (image/video/file) per post laid out from their natural
+ * dimensions.
+ *
+ * <p>
+ * Scheduling is enabled here because two background loops belong to this
+ * service: the moderation deadline sweep (a missed deadline deletes the post)
+ * and the delivery outbox dispatcher (notification / chat / email fan-out).
+ * Both are best-effort on their own schedule and neither can block a request.
  *
  * Its own deployable on purpose, mirroring comment-app: the schema
  * (news_schema), the Liquibase changelog, the upload directory and the gateway
@@ -19,6 +27,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * dependency.
  */
 @SpringBootApplication
+@EnableScheduling
 public class NewsApplication {
 
     public static void main(String[] args) {

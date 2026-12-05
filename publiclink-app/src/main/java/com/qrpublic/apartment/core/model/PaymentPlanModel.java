@@ -20,4 +20,6 @@ public class PaymentPlanModel {
     private String planState;
     /** PRODUCT or BOOKING: which kind of link this plan pays for */
     private String planGroup;
+    /** Admin display switch: a hidden entry is absent from the plan listings. */
+    private boolean hidden;
 }

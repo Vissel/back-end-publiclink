@@ -5,8 +5,6 @@ import com.qrpublic.apartment.comment.template.ResponseEntityConvertor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,8 +20,13 @@ import java.util.Map;
  * gateway denies /comment/internal/** outright, so these routes are reachable
  * exclusively from other services on the same host.
  *
- * Moderation delete bypasses the author check on purpose — an administrator
- * removing spam from a public product page is not the comment's author.
+ * <p>
+ * The old identity-free {@code DELETE /{uuid}} has been retired. It let any
+ * caller on the internal network remove any comment with no identity, no reason
+ * and no audit row, which is exactly what the moderated admin route exists to
+ * replace: {@code POST /comment/api/v1/admin/comments/{uuid}/delete} needs a
+ * proven administrator, stores the reason the reader will see, and writes an
+ * event. Leaving both would have kept the bypass alive.
  */
 @Slf4j
 @RestController
@@ -32,13 +35,6 @@ public class CommentInternalController {
 
     @Autowired
     CommentService commentService;
-
-    @DeleteMapping("/{uuid}")
-    public Mono<ResponseEntity<Void>> moderatorDelete(@PathVariable String uuid) {
-        return Mono.fromCallable(() -> commentService.deleteAsModerator(uuid))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
-    }
 
     /**
      * Comment counts of several targets in one call, for list pages (e.g. a

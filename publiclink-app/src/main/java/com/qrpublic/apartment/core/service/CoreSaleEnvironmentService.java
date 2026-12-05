@@ -63,4 +63,14 @@ public class CoreSaleEnvironmentService {
     public List<SaleEnvironment> findExpiredActiveEnvironments(Timestamp now) {
         return saleEnvironmentRepository.findExpiredEnvironments(now);
     }
+
+    /**
+     * Nulls the closing stamp of a reactivated environment. The column is not
+     * JPA-writable, so this is the only way a link brought back to life can stop
+     * reporting the end it was closed at.
+     */
+    @Transactional
+    public void clearEndedAt(String envId) {
+        saleEnvironmentRepository.clearEndedAt(envId);
+    }
 }

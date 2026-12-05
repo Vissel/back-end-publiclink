@@ -706,9 +706,12 @@ public class SelfServicePlanService {
             @Override
             public PlanCatalogResponse process() {
                 boolean grouped = group != null && !group.isBlank();
+                // The listings show visible plans only; purchase validation keeps
+                // reading the unfiltered ACTIVE catalog, so hiding an entry never
+                // strands an order that is already in flight.
                 List<PaymentPlanModel> plans = grouped
-                        ? paymentPlanService.catalog(PlanGroup.fromPurpose(group).name())
-                        : paymentPlanService.catalog();
+                        ? paymentPlanService.visibleCatalog(PlanGroup.fromPurpose(group).name())
+                        : paymentPlanService.visibleCatalog();
                 PlanCatalogResponse response = new PlanCatalogResponse();
                 response.setItems(plans.stream().map(plan -> {
                     PlanCatalogResponse.PlanItem item = new PlanCatalogResponse.PlanItem();

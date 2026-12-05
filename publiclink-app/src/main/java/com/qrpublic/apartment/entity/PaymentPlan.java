@@ -44,6 +44,14 @@ public class PaymentPlan {
     @Column(name = "plan_group", nullable = false, length = 20)
     private String planGroup = "PRODUCT";
 
+    /**
+     * Display switch owned by the admin: a hidden entry disappears from the plan
+     * listings for everyone but keeps working exactly as before, so an order
+     * already opened against it still completes. Seeded false by changeset 051.
+     */
+    @Column(name = "is_hidden", nullable = false)
+    private boolean hidden;
+
     @Column(name = "created_at", updatable = false, insertable = false)
     private Timestamp createdAt;
 

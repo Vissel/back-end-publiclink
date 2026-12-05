@@ -35,6 +35,42 @@ public class ChatMessageClient {
     }
 
     /** Exact chat-app request body. */
-    public record SystemMessageRequest(String ownerUsername, String content) {
+    public record SystemMessageRequest(String ownerUsername, String content, String sourceEventId) {
+
+        /** Best-effort callers keep their two-argument shape (no dedupe key). */
+        public SystemMessageRequest(String ownerUsername, String content) {
+            this(ownerUsername, content, null);
+        }
+    }
+
+    /**
+     * Same call, but the caller needs to know whether it worked.
+     *
+     * <p>
+     * The best-effort variant above swallows a failure, which is right for a
+     * booking update nobody is waiting on. A moderation delivery is different:
+     * the admin management page reports which channels actually landed, and
+     * news-app's outbox retries on failure, so an error has to travel back
+     * instead of being logged and forgotten.
+     */
+    public Mono<Void> sendSystemMessageStrict(String ownerUsername, String content) {
+        return sendSystemMessageStrict(ownerUsername, content, null);
+    }
+
+    /**
+     * The same strict call with a durable idempotency key: chat-app returns the
+     * message created the first time instead of appending a duplicate when this
+     * caller retries after an ambiguous failure.
+     */
+    public Mono<Void> sendSystemMessageStrict(String ownerUsername, String content, String sourceEventId) {
+        if (ownerUsername == null || ownerUsername.isBlank() || content == null || content.isBlank()) {
+            return Mono.error(new IllegalArgumentException("ownerUsername and content are required."));
+        }
+        return webClient.post()
+                .uri("/chat/internal/v1/chat/system-message")
+                .bodyValue(new SystemMessageRequest(ownerUsername, content, sourceEventId))
+                .retrieve()
+                .bodyToMono(Void.class)
+                .timeout(Duration.ofSeconds(4));
     }
 }

@@ -66,6 +66,67 @@ public class CorePaymentPlanService {
     }
 
     /**
+     * ACTIVE catalog entries that are also shown to viewers. Hiding a plan is a
+     * display decision only, so this is what the listing endpoints use, while
+     * purchase validation keeps reading {@link #findActivePlans()} - an order
+     * already in flight must still be completable against a hidden plan.
+     */
+    @Transactional(readOnly = true)
+    public List<PaymentPlanModel> findActiveVisiblePlans() {
+        return paymentPlanRepository.findAllActiveVisible().stream()
+                .map(this::toPlanModel)
+                .toList();
+    }
+
+    /**
+     * Same as {@link #findActiveVisiblePlans()} restricted to one purpose group.
+     */
+    @Transactional(readOnly = true)
+    public List<PaymentPlanModel> findActiveVisiblePlansByGroup(String planGroup) {
+        return paymentPlanRepository.findAllActiveVisibleByGroup(planGroup).stream()
+                .map(this::toPlanModel)
+                .toList();
+    }
+
+    /** Every catalog entry, hidden or inactive included: the admin list. */
+    @Transactional(readOnly = true)
+    public List<PaymentPlanModel> findAllPlans() {
+        return paymentPlanRepository.findAllByOrderByFeeAscPlanDayAsc().stream()
+                .map(this::toPlanModel)
+                .toList();
+    }
+
+    /**
+     * Flips one catalog entry between ACTIVE and INACTIVE. Only an ACTIVE plan
+     * can be used, so this is the switch that turns a price point on or off for
+     * every account; assignments already created are deliberately untouched.
+     */
+    @Transactional
+    public PaymentPlanModel setPlanState(String planCode, String planState) {
+        String state = planState == null ? "" : planState.trim().toUpperCase();
+        if (!"ACTIVE".equals(state) && !"INACTIVE".equals(state)) {
+            throw new ValidationException("Plan state must be ACTIVE or INACTIVE.");
+        }
+        PaymentPlan plan = paymentPlanRepository.findByPlanCode(planCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment plan not found: " + planCode));
+        plan.setPlanState(state);
+        plan.setUpdatedAt(now());
+        log.info("Payment plan [{}] set to {}", planCode, state);
+        return toPlanModel(paymentPlanRepository.save(plan));
+    }
+
+    /** Shows or hides one catalog entry in the plan listings. */
+    @Transactional
+    public PaymentPlanModel setPlanHidden(String planCode, boolean hidden) {
+        PaymentPlan plan = paymentPlanRepository.findByPlanCode(planCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment plan not found: " + planCode));
+        plan.setHidden(hidden);
+        plan.setUpdatedAt(now());
+        log.info("Payment plan [{}] {}", planCode, hidden ? "hidden" : "shown again");
+        return toPlanModel(paymentPlanRepository.save(plan));
+    }
+
+    /**
      * One purpose group of the catalog. The self-service screens read this so a
      * seller browsing booking plans never sees a product price list next to
      * them, and the other way round.
@@ -144,6 +205,10 @@ public class CorePaymentPlanService {
     public PlanUserModel createAssignment(String username, String planCode, String requestedStartAt) {
         PaymentPlan plan = paymentPlanRepository.findByPlanCode(planCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment plan not found: " + planCode));
+        // The catalog is the source of truth for what may still be sold: an
+        // admin deactivating a plan must not be able to hand it out through the
+        // assignment path just because they know its code.
+        requireSellable(plan);
         PaymentPlanUser assignment = newAssignment(coreUserService.getUserEntityByUsername(username), plan);
         if (requestedStartAt != null && !requestedStartAt.isBlank()) {
             Timestamp start = parseRequestedStart(requestedStartAt);
@@ -377,6 +442,7 @@ public class CorePaymentPlanService {
         }
         PaymentPlan target = paymentPlanRepository.findByPlanCode(targetPlanCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment plan not found: " + targetPlanCode));
+        requireSellable(target);
         String sourceGroup = planGroupOf(source.getPlan());
         String targetGroup = planGroupOf(target);
         if (!sourceGroup.equals(targetGroup)) {
@@ -403,6 +469,16 @@ public class CorePaymentPlanService {
     @Transactional(readOnly = true)
     public PlanUserModel findAssignmentByCode(String planUserCode) {
         return toAssignmentModel(getEntityByCode(planUserCode));
+    }
+
+    /**
+     * Payment deadline of one assignment: its own {@code ended_date}. Callers
+     * that bound a sale window read it here instead of taking the gate's field,
+     * because a quota-blocked verdict still has a valid deadline.
+     */
+    @Transactional(readOnly = true)
+    public java.util.Date findAssignmentDeadline(String planUserCode) {
+        return getEntityByCode(planUserCode).getEndedDate();
     }
 
     /**
@@ -786,6 +862,30 @@ public class CorePaymentPlanService {
     }
 
     private PlanGateModel blockedGate(List<PaymentPlanUser> active, Timestamp now) {
+        // A plan whose OWN window still covers now can only be blocked by its
+        // quota, because every usable plan was already checked before this
+        // method. Reporting "expired" here because some other, older plan has
+        // ended is what made a seller with a running plan read "Your plan has
+        // ended" - the quota message names the real obstacle instead.
+        PaymentPlanUser runningNoSlot = active.stream()
+                .filter(a -> a.getExtendDays() == null && a.getConvertsPlanUserCode() == null)
+                .filter(a -> a.getActiveDate() != null && !a.getActiveDate().after(now))
+                .filter(a -> a.getEndedDate() != null && a.getEndedDate().after(now))
+                .findFirst()
+                .orElse(null);
+        if (runningNoSlot != null) {
+            return PlanGateModel.builder()
+                    .allowed(false)
+                    .reason(PlanGateModel.REASON_QUOTA_EXHAUSTED)
+                    .message("Your payment plan has no environment slot left. "
+                            + "Close a running link to free its slot, or contact admin via chat or buy more.")
+                    .remaining(0)
+                    .planUserCode(runningNoSlot.getPlanUserCode())
+                    .activeDate(DateUtils.dateToString(runningNoSlot.getActiveDate()))
+                    .endedDate(DateUtils.dateToString(runningNoSlot.getEndedDate()))
+                    .build();
+        }
+
         // Prefer the most recently ended plan so the message quotes a real date
         PaymentPlanUser latestEnded = active.stream()
                 .filter(a -> a.getEndedDate() != null && !a.getEndedDate().after(now))
@@ -1060,6 +1160,19 @@ public class CorePaymentPlanService {
                 .description(plan.getDescription())
                 .planState(plan.getPlanState())
                 .planGroup(planGroupOf(plan))
+                .hidden(plan.isHidden())
                 .build();
+    }
+
+    /**
+     * Only an ACTIVE catalog entry may be used. A deactivated plan stays readable
+     * for the assignments already granted, but no new assignment, purchase or
+     * conversion target may point at it.
+     */
+    private static void requireSellable(PaymentPlan plan) {
+        if (!"ACTIVE".equals(plan.getPlanState())) {
+            throw new ValidationException("Only an active payment plan can be used. Plan ["
+                    + plan.getPlanCode() + "] is " + plan.getPlanState() + ".");
+        }
     }
 }

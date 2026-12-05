@@ -23,7 +23,7 @@ import com.qrpublic.apartment.integration.OperatedUserClient;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
 import com.qrpublic.apartment.model.SellerDTO;
 import com.qrpublic.apartment.model.UserType;
-import com.qrpublic.apartment.product.ProductMediaValidator;
+import com.qrpublic.apartment.product.ProductMediaAssetDomain;
 import com.qrpublic.apartment.product.request.CreateProductRequest;
 import com.qrpublic.apartment.repository.PricingRepository;
 import com.qrpublic.apartment.repository.SaleEnvironmentRepository;
@@ -105,6 +105,10 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
     private CoreProductService coreProductService;
     @Autowired
     private NamedParameterJdbcOperations namedParameterJdbcOperations;
+
+    /** Attachment rules of the product being created, checked before any quota. */
+    @Autowired
+    private ProductMediaAssetDomain productMediaAssetDomain;
 
     /**
      * Payment plan gate: every generated environment consumes one slot of the
@@ -189,7 +193,7 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         // Validate attachments before consuming quota so an invalid upload can
         // never cost the seller a plan slot.
         if (requestObject.getProductRequest() != null) {
-            validateProductCreationRequest(requestObject.getProductRequest());
+            validateProductCreationRequest(requestObject.getProductRequest(), requestEntity);
         }
 
         // Quota is only consumed once the window is known to be acceptable,
@@ -229,13 +233,17 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         productModel.setUnit(Currency.getInstance("VND").getCurrencyCode());
         productModel.setPrice(productRequest.getPrice());
         productModel.setProductType(productRequest.getProductType());
-        // productModel.setTotalQuantity(productRequest.getQuantity() *
-        // productRequest.getPrice());
-        productModel.setPictureModels(ProductMediaValidator.validate(productRequest.getImageDataList()).stream()
-                .map(media -> {
+        // The gallery arrives either as uploaded references or as inline base64,
+        // and is passed through untouched: the byte limits, the media types and
+        // the ownership of every reference are enforced once, in
+        // CoreProductService through ProductMediaAssetDomain, so validating the
+        // inline half here as well would only re-check part of the list.
+        productModel.setPictureModels(productRequest.resolvedMedia().stream()
+                .map(item -> {
                     PictureModel pictureModel = new PictureModel();
-                    pictureModel.setData(media.data());
-                    pictureModel.setMediaType(media.mediaType());
+                    pictureModel.setData(item.getData());
+                    pictureModel.setMediaType(item.getMediaType());
+                    pictureModel.setAttachmentId(item.getAttachmentId());
                     return pictureModel;
                 }).collect(Collectors.toList()));
         return productModel;
@@ -577,11 +585,7 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
                     .filter(p -> p.getListPicProMap() != null)
                     .flatMap(p -> p.getListPicProMap().stream())
                     .filter(ppm -> ppm.getPicture() != null)
-                    .map(ppm -> new PictureDTO(
-                            ppm.getPicture().getLink(),
-                            ppm.getPicture().getTitle(),
-                            ppm.getPicture().getData(),
-                            ppm.getPicture().getMediaType()))
+                    .map(ppm -> ProductMediaAssetDomain.toDTO(ppm.getPicture()))
                     .toList();
             environmentDetailResponse.setProductPictures(pictures);
         }
@@ -630,7 +634,7 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
     /**
      * Validate the product creation request data
      */
-    private void validateProductCreationRequest(CreateProductRequest productRequest) {
+    private void validateProductCreationRequest(CreateProductRequest productRequest, Request requestEntity) {
         if (productRequest == null) {
             throw new IllegalArgumentException("Product request cannot be null");
         }
@@ -643,7 +647,13 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
         if (productRequest.getQuantity() < 0) {
             throw new IllegalArgumentException("Product quantity cannot be negative");
         }
-        ProductMediaValidator.validate(productRequest.getImageDataList());
+        // Read-only on purpose: at this point the seller has not been charged a
+        // plan slot, and an asset must not be marked bound by a request that is
+        // about to be refused.
+        productMediaAssetDomain.validateOnly(productRequest.resolvedMedia().stream()
+                .map(item -> new ProductMediaAssetDomain.PictureSpec(null, item.getData(),
+                        item.getMediaType(), item.getAttachmentId()))
+                .toList(), requestEntity);
     }
 
     @Override

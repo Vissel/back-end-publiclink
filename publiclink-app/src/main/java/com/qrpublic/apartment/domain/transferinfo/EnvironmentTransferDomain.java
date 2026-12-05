@@ -83,6 +83,21 @@ public class EnvironmentTransferDomain {
                 .orElse(null);
     }
 
+    /**
+     * Same as {@link #resolve(SaleEnvironment)} addressed by request uuid, for
+     * callers (yoga booking) that hold the token-derived request identity
+     * rather than the entity.
+     */
+    @Transactional(readOnly = true)
+    public EnvTransferInfoDTO resolveByRequestUuid(String requestUuid) {
+        if (!StringUtils.hasText(requestUuid)) {
+            return null;
+        }
+        return saleEnvironmentRepository.findByRequestReqUuid(requestUuid.trim())
+                .map(this::resolve)
+                .orElse(null);
+    }
+
     private EnvTransferInfoDTO apply(SaleEnvironment env, String transferCode, String caller) {
         if (!StringUtils.hasText(transferCode)) {
             env.setTransferCode(null);

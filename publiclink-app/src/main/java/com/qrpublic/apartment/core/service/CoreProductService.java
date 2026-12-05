@@ -6,6 +6,7 @@ import com.qrpublic.apartment.entity.Picture;
 import com.qrpublic.apartment.entity.Product;
 import com.qrpublic.apartment.entity.ProductPictureMap;
 import com.qrpublic.apartment.entity.Request;
+import com.qrpublic.apartment.product.ProductMediaAssetDomain;
 import com.qrpublic.apartment.product.ProductMediaValidator;
 import com.qrpublic.apartment.product.request.CreateProductRequest;
 import com.qrpublic.apartment.repository.ProductRepository;
@@ -29,6 +30,14 @@ public class CoreProductService {
 
     @Autowired
     RequestRepository requestRepository;
+
+    /**
+     * Resolves and binds the media a product is created or saved with, so the
+     * attachment rules and the asset rows are handled in one place for both
+     * write paths.
+     */
+    @Autowired
+    ProductMediaAssetDomain productMediaAssetDomain;
 
     public List<Product> getProductsByRequest(Request request) {
         return productRepository.findProductsByRequest(request);
@@ -58,7 +67,7 @@ public class CoreProductService {
         product.setAmount(productRequest.getQuantity());
         product.setPrice(productRequest.getPrice());
         product.setRequest(requestEntity);
-        product.setListPicProMap(buildPictureMaps(product, productRequest.getImageDataList(), null));
+        product.setListPicProMap(buildPictureMaps(product, specsOf(productRequest), requestEntity));
 
         productRepository.save(product);
         log.info("Saved product '{}' with {} attachment(s) for request: {}",
@@ -100,26 +109,47 @@ public class CoreProductService {
         List<PictureModel> pictureModels = productModel.getPictureModels() == null
                 ? List.of()
                 : productModel.getPictureModels();
-        List<String> data = pictureModels.stream().map(PictureModel::getData).toList();
-        List<String> mediaTypes = pictureModels.stream().map(PictureModel::getMediaType).toList();
-        product.setListPicProMap(buildPictureMaps(product, data, mediaTypes));
+        List<ProductMediaAssetDomain.PictureSpec> specs = pictureModels.stream()
+                .map(model -> new ProductMediaAssetDomain.PictureSpec(null, model.getData(),
+                        model.getMediaType(), model.getAttachmentId()))
+                .toList();
+        product.setListPicProMap(buildPictureMaps(product, specs, requestEntity));
         return product;
     }
 
-    private List<ProductPictureMap> buildPictureMaps(Product product, List<String> data,
-            List<String> declaredMediaTypes) {
-        List<ProductMediaValidator.NormalizedMedia> attachments = ProductMediaValidator
-                .validate(data, declaredMediaTypes);
+    /**
+     * The create payload's gallery as ordered specs. {@link
+     * CreateProductRequest#resolvedMedia()} picks the new reference list or the
+     * legacy inline list, so the two shapes are interpreted in one place.
+     */
+    private List<ProductMediaAssetDomain.PictureSpec> specsOf(CreateProductRequest productRequest) {
+        return productRequest.resolvedMedia().stream()
+                .map(item -> new ProductMediaAssetDomain.PictureSpec(null, item.getData(),
+                        item.getMediaType(), item.getAttachmentId()))
+                .toList();
+    }
+
+    private List<ProductPictureMap> buildPictureMaps(Product product,
+            List<ProductMediaAssetDomain.PictureSpec> specs, Request requestEntity) {
         List<ProductPictureMap> picMapList = new ArrayList<>();
-        for (ProductMediaValidator.NormalizedMedia attachment : attachments) {
+        for (ProductMediaAssetDomain.PictureDraft draft : productMediaAssetDomain.toPictureDrafts(specs,
+                requestEntity)) {
             Picture picture = new Picture();
-            picture.setTitle(ProductMediaValidator.VIDEO.equals(attachment.mediaType())
-                    ? "product-video"
-                    : "product-image");
-            picture.setData(attachment.data());
-            picture.setMediaType(attachment.mediaType());
+            picture.setTitle(titleOf(draft));
+            // Exactly one half is ever set: an asset reference leaves the row
+            // without bytes, which is the whole point of the change.
+            picture.setData(draft.data());
+            picture.setAssetId(draft.assetId());
+            picture.setMediaType(draft.mediaType());
             picMapList.add(new ProductPictureMap(product, picture));
         }
         return picMapList;
+    }
+
+    private static String titleOf(ProductMediaAssetDomain.PictureDraft draft) {
+        if (draft.title() != null && !draft.title().isBlank()) {
+            return draft.title();
+        }
+        return ProductMediaValidator.VIDEO.equals(draft.mediaType()) ? "product-video" : "product-image";
     }
 }

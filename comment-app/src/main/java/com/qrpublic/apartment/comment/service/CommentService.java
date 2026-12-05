@@ -13,6 +13,7 @@ import com.qrpublic.apartment.comment.domain.CommentUploadPayload;
 import com.qrpublic.apartment.comment.exception.ApplicationException;
 import com.qrpublic.apartment.comment.request.CreateCommentRequest;
 import com.qrpublic.apartment.comment.request.EditCommentRequest;
+import com.qrpublic.apartment.comment.request.ModerateDeleteCommentRequest;
 import com.qrpublic.apartment.comment.response.AvatarResponse;
 import com.qrpublic.apartment.comment.response.CommentDTO;
 import com.qrpublic.apartment.comment.response.CommentHealthResponse;
@@ -236,6 +237,11 @@ public class CommentService {
 
     /**
      * Moderation delete, reachable only through the gateway-denied internal route.
+     *
+     * <p>
+     * Kept for the historical internal call path. New moderation goes through
+     * {@link #moderateDelete}, which authenticates a real administrator and keeps
+     * the reason on the row.
      */
     public Result<Void> deleteAsModerator(String uuid) {
         return commentServiceTemplate.execute(new ProcessCallback<String, Void>() {
@@ -253,6 +259,40 @@ public class CommentService {
             public Void process() {
                 commentDomain.deleteAsModerator(uuid);
                 return null;
+            }
+        });
+    }
+
+    /**
+     * The admin route's delete: identity, reason and expected version all matter.
+     * The controller has already proven the admin role before this runs; this
+     * layer keeps the request shape and the template's error contract.
+     */
+    public Result<CommentDTO> moderateDelete(String uuid, ModerateDeleteCommentRequest request,
+            String actor) {
+        return commentServiceTemplate.execute(new ProcessCallback<String, CommentDTO>() {
+            @Override
+            public String getRequest() {
+                return uuid;
+            }
+
+            @Override
+            public void preProcess(String commentUuid) {
+                Assert.hasText(commentUuid, "Comment uuid is required.");
+                Assert.hasText(actor, "Authentication is required.");
+                Assert.isTrue(request == null || request.getReason() == null
+                        || request.getReason().trim().length() <= 2000,
+                        "The reason is longer than 2000 characters.");
+            }
+
+            @Override
+            public CommentDTO process() {
+                commentDomain.requireModeratable(uuid);
+                return CommentConvertor.toDTO(commentDomain.deleteAsModerator(uuid,
+                        request == null ? null : request.getReason(),
+                        request == null ? null : request.getReasonCode(),
+                        actor,
+                        request == null ? null : request.getExpectedVersion()));
             }
         });
     }

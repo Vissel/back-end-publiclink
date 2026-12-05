@@ -41,6 +41,9 @@ import java.util.Map;
 @RequestMapping("/api/v1/publish")
 public class PageController {
 
+    /** Query value of {@code mediaMode} that switches the gallery to URLs. */
+    private static final String MEDIA_MODE_REFERENCE = "reference";
+
     @Autowired
     private LinkService linkService;
     @Autowired
@@ -119,11 +122,20 @@ public class PageController {
                 .onErrorResume(ResourceNotFoundException.class, e -> Mono.empty());
     }
 
+    /**
+     * The public sale page.
+     *
+     * @param mediaMode {@code reference} returns the gallery as media URLs and
+     *                  skips loading the stored bytes; the default returns the
+     *                  inline base64 older clients still expect.
+     */
     @PostMapping("/publink")
     public Mono<ResponseEntity<GetSaleSpaceResponse>> accessPublicLink(
             @RequestParam String token,
+            @RequestParam(value = "mediaMode", required = false) String mediaMode,
             @RequestHeader Map<String, Object> headers) {
-        return Mono.fromCallable(() -> saleSpaceService.getSaleSpace(token, headers))
+        boolean referenceMedia = MEDIA_MODE_REFERENCE.equalsIgnoreCase(mediaMode);
+        return Mono.fromCallable(() -> saleSpaceService.getSaleSpace(token, headers, referenceMedia))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
     }

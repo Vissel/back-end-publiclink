@@ -1,7 +1,9 @@
 package com.qrpublic.apartment.repository;
 
 import com.qrpublic.apartment.entity.YogaBooking;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -14,6 +16,14 @@ import java.util.Optional;
 public interface YogaBookingRepository extends JpaRepository<YogaBooking, Long> {
 
         Optional<YogaBooking> findByBookingCode(String bookingCode);
+
+        /**
+         * Payment updates lock the row so a buyer confirmation and a seller
+         * correction cannot interleave and silently undo each other.
+         */
+        @Lock(LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT b FROM YogaBooking b WHERE b.bookingCode = :bookingCode")
+        Optional<YogaBooking> findByBookingCodeForUpdate(@Param("bookingCode") String bookingCode);
 
         @Query("SELECT COUNT(b) FROM YogaBooking b WHERE b.yogaClass.classId = :classId"
                         + " AND b.bookingDate = :bookingDate AND b.status = 'BOOKED'")

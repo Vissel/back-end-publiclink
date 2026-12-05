@@ -3,6 +3,7 @@ package com.qrpublic.apartment.service;
 import com.qrpublic.apartment.core.model.YogaBookingModel;
 import com.qrpublic.apartment.core.model.YogaOccurrenceModel;
 import com.qrpublic.apartment.domain.buyerplan.PasswordSetupDomain;
+import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.domain.yoga.YogaBookingDomain;
 import com.qrpublic.apartment.domain.yoga.YogaEnvAccess;
 import com.qrpublic.apartment.template.model.Result;
@@ -13,8 +14,10 @@ import com.qrpublic.apartment.yoga.request.YogaBookRequest;
 import com.qrpublic.apartment.yoga.request.YogaCalendarRequest;
 import com.qrpublic.apartment.yoga.request.YogaCancelRequest;
 import com.qrpublic.apartment.yoga.request.YogaOccurrenceRequest;
+import com.qrpublic.apartment.yoga.request.YogaPaymentConfirmRequest;
 import com.qrpublic.apartment.yoga.request.YogaRangeRequest;
 import com.qrpublic.apartment.yoga.response.BuyerSetupInfoResponse;
+import com.qrpublic.apartment.yoga.response.YogaBookResponse;
 import com.qrpublic.apartment.yoga.response.YogaOccurrencesResponse;
 import com.qrpublic.apartment.yoga.response.YogaResultResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -56,6 +59,9 @@ public class YogaService {
 
     @Autowired
     private com.qrpublic.apartment.core.service.CoreSellerPaymentPlanService coreSellerPaymentPlanService;
+
+    @Autowired
+    private EnvironmentTransferDomain environmentTransferDomain;
 
     public Result<YogaOccurrencesResponse> calendar(YogaCalendarRequest request, String callerUsername) {
         return publicLinkServiceTemplate
@@ -115,9 +121,9 @@ public class YogaService {
                 });
     }
 
-    public Result<YogaResultResponse<YogaBookingModel>> book(YogaBookRequest request, String callerUsername) {
+    public Result<YogaBookResponse> book(YogaBookRequest request, String callerUsername) {
         return publicLinkServiceTemplate.execute(
-                new ProcessCallback<YogaBookRequest, YogaResultResponse<YogaBookingModel>>() {
+                new ProcessCallback<YogaBookRequest, YogaBookResponse>() {
                     @Override
                     public YogaBookRequest getRequest() {
                         return request;
@@ -131,12 +137,40 @@ public class YogaService {
                     }
 
                     @Override
-                    public YogaResultResponse<YogaBookingModel> process() {
+                    public YogaBookResponse process() {
                         boolean sellerView = isSeller(request.getToken(), callerUsername);
                         YogaBookingModel booking = yogaBookingDomain.book(request.getToken(),
                                 request.getClassCode(), parseDate(request.getDate()), request.getBuyerName(),
                                 request.getBuyerUsername(), request.getPaymentMode(), callerUsername, sellerView);
-                        return YogaResultResponse.of(booking);
+                        return buildBookResponse(request.getToken(), booking, callerUsername);
+                    }
+                });
+    }
+
+    /**
+     * Buyer self-report that the transfer was made. Only successful
+     * persistence answers OK; the client closes its dialog on that answer and
+     * never re-creates the booking on a payment retry.
+     */
+    public Result<YogaResultResponse<YogaBookingModel>> paymentConfirm(YogaPaymentConfirmRequest request,
+            String callerUsername) {
+        return publicLinkServiceTemplate.execute(
+                new ProcessCallback<YogaPaymentConfirmRequest, YogaResultResponse<YogaBookingModel>>() {
+                    @Override
+                    public YogaPaymentConfirmRequest getRequest() {
+                        return request;
+                    }
+
+                    @Override
+                    public void preProcess(YogaPaymentConfirmRequest req) {
+                        Assert.hasText(req.getToken(), "Link token is required.");
+                        Assert.hasText(req.getBookingCode(), "Booking code is required.");
+                    }
+
+                    @Override
+                    public YogaResultResponse<YogaBookingModel> process() {
+                        return YogaResultResponse.of(yogaBookingDomain.confirmPayment(request.getToken(),
+                                request.getBookingCode(), request.getConfirmToken(), callerUsername));
                     }
                 });
     }
@@ -293,12 +327,44 @@ public class YogaService {
     }
 
     /**
+     * Wrap a freshly saved booking with what the dialog needs next: the
+     * seller's transfer account and drop-in price for a PAYG (still unpaid)
+     * booking, plus the single-use capability an anonymous buyer needs to
+     * confirm later. A PLAN booking is already paid and carries none of it.
+     */
+    private YogaBookResponse buildBookResponse(String token, YogaBookingModel booking, String callerUsername) {
+        YogaBookResponse response = new YogaBookResponse();
+        response.setBooking(booking);
+        boolean payg = YogaBookingDomain.MODE_PAYG.equals(booking.getPaymentMode());
+        response.setRequiresConfirmation(payg);
+        if (!payg) {
+            return response;
+        }
+        if (callerUsername == null || callerUsername.isBlank()) {
+            response.setConfirmToken(yogaBookingDomain.issueConfirmCapability(booking.getBookingCode()));
+        }
+        try {
+            var env = yogaEnvAccess.resolveForRead(token);
+            response.setAmount(env.getDropInPrice());
+            response.setTransferInfo(environmentTransferDomain.resolveByRequestUuid(env.getRequestUUID()));
+        } catch (Exception e) {
+            // The booking is already saved; a missing transfer block only makes
+            // the dialog say "contact the seller" instead of failing the booking.
+            log.warn("Transfer info unavailable for booking [{}]: {}", booking.getBookingCode(), e.getMessage());
+        }
+        return response;
+    }
+
+    /**
      * Stamp the response with the server's current instant in the yoga
      * schedule zone so the frontend can calibrate its clock and age
      * occurrences without trusting the visitor's device timezone.
      */
     private void attachScheduleClock(YogaOccurrencesResponse response) {
-        response.setServerNow(yogaEnvAccess.scheduleNow().toString());
+        // A plain ISO-8601 instant ("2026-12-05T01:56:12Z"), not a zoned string:
+        // the bracketed "[Asia/Ho_Chi_Minh]" form is unparseable by JS Date, and
+        // an unparseable serverNow poisons the frontend's clock offset.
+        response.setServerNow(yogaEnvAccess.scheduleNow().toInstant().toString());
         response.setTimeZone(YogaEnvAccess.SCHEDULE_ZONE.getId());
     }
 

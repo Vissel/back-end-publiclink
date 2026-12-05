@@ -196,6 +196,39 @@ public class PaymentPlanService {
     }
 
     /**
+     * Catalog as the plan screens show it: ACTIVE entries the admin has not
+     * hidden. Purchase validation deliberately keeps using {@link #catalog()},
+     * because hiding a plan is a display decision and must not strand an order
+     * that is already in flight.
+     */
+    @Transactional(readOnly = true)
+    public List<com.qrpublic.apartment.core.model.PaymentPlanModel> visibleCatalog() {
+        return corePaymentPlanService.findActiveVisiblePlans();
+    }
+
+    /** Visible entries of one purpose group. */
+    @Transactional(readOnly = true)
+    public List<com.qrpublic.apartment.core.model.PaymentPlanModel> visibleCatalog(String planGroup) {
+        return corePaymentPlanService.findActiveVisiblePlansByGroup(planGroup);
+    }
+
+    /** Every catalog entry, hidden and inactive included: the admin list. */
+    @Transactional(readOnly = true)
+    public List<com.qrpublic.apartment.core.model.PaymentPlanModel> allCatalog() {
+        return corePaymentPlanService.findAllPlans();
+    }
+
+    /** Turns one catalog entry on (ACTIVE) or off (INACTIVE) for everyone. */
+    public com.qrpublic.apartment.core.model.PaymentPlanModel setPlanState(String planCode, String planState) {
+        return corePaymentPlanService.setPlanState(planCode, planState);
+    }
+
+    /** Shows or hides one catalog entry in the plan listings. */
+    public com.qrpublic.apartment.core.model.PaymentPlanModel setPlanHidden(String planCode, boolean hidden) {
+        return corePaymentPlanService.setPlanHidden(planCode, hidden);
+    }
+
+    /**
      * Setup table page. {@code page} is the 1-based page sent by the UI, so it
      * is converted to the zero-based Spring page here.
      */

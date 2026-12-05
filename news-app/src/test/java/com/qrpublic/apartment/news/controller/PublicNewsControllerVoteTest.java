@@ -1,5 +1,6 @@
 package com.qrpublic.apartment.news.controller;
 
+import com.qrpublic.apartment.news.response.FeedResponse;
 import com.qrpublic.apartment.news.response.VoteResultDTO;
 import com.qrpublic.apartment.news.service.NewsService;
 import com.qrpublic.apartment.news.template.model.Result;
@@ -11,6 +12,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -85,14 +87,15 @@ class PublicNewsControllerVoteTest {
 
     @Test
     void readsCarryTheSameKeySoMyVoteSurvivesAReload() {
-        when(newsService.feed(any(), any(), any(), any())).thenReturn(Result.success(null));
+        when(newsService.feed(any(), any(), any(), any(), anyBoolean(), anyBoolean()))
+                .thenReturn(Result.success(new FeedResponse()));
 
         client.get().uri("/api/v1/public/posts")
                 .header("X-Device-Id", UUID)
                 .exchange()
                 .expectStatus().isOk();
 
-        verify(newsService).feed(any(), any(), any(), eq("dev:" + UUID));
+        verify(newsService).feed(any(), any(), any(), eq("dev:" + UUID), eq(false), eq(false));
         verify(newsService, never()).vote(any(), any(), any());
     }
 }

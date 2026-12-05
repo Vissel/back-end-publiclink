@@ -13,6 +13,13 @@ import java.util.Map;
 public interface SaleSpaceService {
     Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers);
 
+    /**
+     * {@code referenceMedia} asks for the gallery as media URLs rather than as
+     * base64 bytes, which is also what lets the read skip the LONGTEXT column
+     * entirely. See the implementation for the migration-window behaviour.
+     */
+    Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers, boolean referenceMedia);
+
     String getDBTimezone();
 
     boolean updateProduct(UpdateProductRequest request);

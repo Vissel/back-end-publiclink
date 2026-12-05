@@ -13,6 +13,8 @@ import com.qrpublic.apartment.paymentplan.request.CreateSellerPlanRequest;
 import com.qrpublic.apartment.paymentplan.request.ExtendPlanRequest;
 import com.qrpublic.apartment.paymentplan.request.ListPlanUserRequest;
 import com.qrpublic.apartment.paymentplan.request.MarkPaidRequest;
+import com.qrpublic.apartment.paymentplan.request.PlanStateRequest;
+import com.qrpublic.apartment.paymentplan.request.PlanVisibilityRequest;
 import com.qrpublic.apartment.paymentplan.request.RegenerateLinkRequest;
 import com.qrpublic.apartment.paymentplan.request.RejectPlanRequest;
 import com.qrpublic.apartment.paymentplan.request.StartPlanRequest;
@@ -31,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -180,21 +183,80 @@ public class PaymentPlanAdminService {
 
             @Override
             public PlanCatalogResponse process() {
-                List<PaymentPlanModel> plans = paymentPlanService.catalog();
-                PlanCatalogResponse response = new PlanCatalogResponse();
-                response.setItems(plans.stream().map(plan -> {
-                    PlanCatalogResponse.PlanItem item = new PlanCatalogResponse.PlanItem();
-                    item.setPlanCode(plan.getPlanCode());
-                    item.setFee(plan.getFee());
-                    item.setPlanDay(plan.getPlanDay());
-                    item.setEnvCount(plan.getEnvCount());
-                    item.setDescription(plan.getDescription());
-                    item.setPlanGroup(plan.getPlanGroup());
-                    return item;
-                }).toList());
-                return response;
+                List<PaymentPlanModel> plans = paymentPlanService.visibleCatalog();
+                return toCatalogResponse(plans);
             }
         });
+    }
+
+    /**
+     * Every catalog entry with its state and visibility, hidden and inactive
+     * rows included: the list the admin switches plans from.
+     */
+    public Result<PlanCatalogResponse> manageCatalog() {
+        return publicLinkServiceTemplate.execute(new ProcessCallback<Void, PlanCatalogResponse>() {
+            @Override
+            public Void getRequest() {
+                return null;
+            }
+
+            @Override
+            public void preProcess(Void request) {
+                // no validation needed
+            }
+
+            @Override
+            public PlanCatalogResponse process() {
+                return toCatalogResponse(paymentPlanService.allCatalog());
+            }
+        });
+    }
+
+    /**
+     * Turns one catalog plan ACTIVE or INACTIVE for everyone.
+     *
+     * <p>
+     * Deliberately outside PublicLinkServiceTemplate and letting the core layer
+     * throw: a failed Result renders an empty body through ResponseEntityConvertor,
+     * which would hide the reason ("plan not found", "state must be ACTIVE or
+     * INACTIVE") from the admin switching it.
+     */
+    public PlanCatalogResponse.PlanItem setPlanState(PlanStateRequest request) {
+        if (request == null || !StringUtils.hasText(request.getPlanCode())
+                || !StringUtils.hasText(request.getPlanState())) {
+            throw new ApplicationException("planCode and planState are required.", 400);
+        }
+        return toItem(paymentPlanService.setPlanState(request.getPlanCode().trim(), request.getPlanState()));
+    }
+
+    /**
+     * Shows or hides one catalog plan in the plan listings; same style as above.
+     */
+    public PlanCatalogResponse.PlanItem setPlanVisibility(PlanVisibilityRequest request) {
+        if (request == null || !StringUtils.hasText(request.getPlanCode())) {
+            throw new ApplicationException("planCode is required.", 400);
+        }
+        return toItem(paymentPlanService.setPlanHidden(request.getPlanCode().trim(),
+                Boolean.TRUE.equals(request.getHidden())));
+    }
+
+    private static PlanCatalogResponse toCatalogResponse(List<PaymentPlanModel> plans) {
+        PlanCatalogResponse response = new PlanCatalogResponse();
+        response.setItems(plans.stream().map(PaymentPlanAdminService::toItem).toList());
+        return response;
+    }
+
+    private static PlanCatalogResponse.PlanItem toItem(PaymentPlanModel plan) {
+        PlanCatalogResponse.PlanItem item = new PlanCatalogResponse.PlanItem();
+        item.setPlanCode(plan.getPlanCode());
+        item.setFee(plan.getFee());
+        item.setPlanDay(plan.getPlanDay());
+        item.setEnvCount(plan.getEnvCount());
+        item.setDescription(plan.getDescription());
+        item.setPlanGroup(plan.getPlanGroup());
+        item.setPlanState(plan.getPlanState());
+        item.setHidden(plan.isHidden());
+        return item;
     }
 
     /**

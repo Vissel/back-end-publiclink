@@ -8,6 +8,7 @@ import com.qrpublic.apartment.comment.core.model.CommentView;
 import com.qrpublic.apartment.comment.core.service.CoreCommentService;
 import com.qrpublic.apartment.comment.entity.CommentAttachmentEntity;
 import com.qrpublic.apartment.comment.entity.CommentEntity;
+import com.qrpublic.apartment.comment.entity.CommentModerationEventEntity;
 import com.qrpublic.apartment.comment.exception.ApplicationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,23 @@ public class CommentDomain {
 
     /** Replies shown under a root before "show more replies" kicks in. */
     private static final int PREVIEW_REPLY_LIMIT = 3;
+
+    /**
+     * The default moderator message, shown in the comment's own place.
+     *
+     * <p>
+     * Deliberately identical in shape to the news default: a reader should not
+     * have to infer WHY a message vanished. An administrator may replace it with
+     * their own words; leaving the box blank yields this text rather than an
+     * empty explanation.
+     */
+    public static final String DEFAULT_MODERATION_REASON = "This comment was deleted because it was inappropriate.";
+
+    public static final String REASON_CODE_INAPPROPRIATE = "INAPPROPRIATE";
+    public static final String REASON_CODE_CUSTOM = "CUSTOM";
+    public static final String REASON_CODE_AUTHOR = "AUTHOR_DELETED";
+
+    private static final int MAX_REASON_LENGTH = 2000;
 
     @Autowired
     private CoreCommentService coreCommentService;
@@ -179,6 +197,7 @@ public class CommentDomain {
         entity.setAuthorDisplayName(truncate(author.displayName(), 255));
         entity.setContent(content.isEmpty() ? placeholder(stored) : content);
         entity.setDeleted(false);
+        entity.setVersion(0L);
         entity.setCreatedAt(now);
         entity.setLastActivityAt(now);
         CommentEntity saved = coreCommentService.save(entity);
@@ -219,11 +238,11 @@ public class CommentDomain {
 
     /** Author-only content edit; attachments stay immutable once posted. */
     public CommentView edit(String uuid, String rawContent, String callerUsername) {
-        CommentEntity entity = coreCommentService.findByUuid(uuid)
+        CommentEntity entity = coreCommentService.lockByUuid(uuid)
                 .orElseThrow(() -> new ApplicationException("Comment not found.", 404));
         requireAuthor(entity, callerUsername);
         if (entity.isDeleted()) {
-            throw new ApplicationException("This comment was deleted.", 404);
+            throw new ApplicationException("This comment was deleted.", "COMMENT_DELETED", 410);
         }
         String content = rawContent == null ? "" : rawContent.trim();
         if (content.isEmpty()) {
@@ -234,6 +253,7 @@ public class CommentDomain {
         }
         entity.setContent(content);
         entity.setEditedAt(new Timestamp(System.currentTimeMillis()));
+        entity.setVersion(entity.getVersion() + 1);
         CommentEntity saved = coreCommentService.save(entity);
         return toView(saved, indexParents(List.of(saved)));
     }
@@ -241,29 +261,112 @@ public class CommentDomain {
     /**
      * Author-only soft delete. The row stays so children remain reachable; a
      * deleted root with live replies renders as a placeholder.
+     *
+     * <p>
+     * The author's own deletion carries no allegation, only the
+     * {@code AUTHOR_DELETED} code, so the UI keeps its neutral placeholder
+     * instead of claiming the message was inappropriate.
      */
     public void delete(String uuid, String callerUsername) {
-        CommentEntity entity = coreCommentService.findByUuid(uuid)
+        CommentEntity entity = coreCommentService.lockByUuid(uuid)
                 .orElseThrow(() -> new ApplicationException("Comment not found.", 404));
         requireAuthor(entity, callerUsername);
-        softDelete(entity);
+        softDelete(entity, null, REASON_CODE_AUTHOR, callerUsername, "AUTHOR",
+                "DELETED_BY_AUTHOR");
     }
 
     /** Moderation delete used only by the gateway-denied internal endpoint. */
     public void deleteAsModerator(String uuid) {
-        CommentEntity entity = coreCommentService.findByUuid(uuid)
-                .orElseThrow(() -> new ApplicationException("Comment not found.", 404));
-        softDelete(entity);
+        deleteAsModerator(uuid, DEFAULT_MODERATION_REASON, REASON_CODE_INAPPROPRIATE, "system", null);
     }
 
-    private void softDelete(CommentEntity entity) {
+    /**
+     * The audited moderator delete behind the admin route: a reason is stored
+     * and shown in the comment's place, the actor is recorded, and a stale
+     * {@code expectedVersion} is refused so an admin cannot remove a comment that
+     * was edited after they loaded it.
+     */
+    public CommentView deleteAsModerator(String uuid, String rawReason, String reasonCode,
+            String actorUsername, Long expectedVersion) {
+        if (actorUsername == null || actorUsername.isBlank()) {
+            throw new ApplicationException("Authentication is required.", "UNAUTHENTICATED", 401);
+        }
+        CommentEntity entity = coreCommentService.lockByUuid(uuid)
+                .orElseThrow(() -> new ApplicationException("Comment not found.", 404));
+        if (expectedVersion != null && entity.getVersion() != expectedVersion) {
+            throw new ApplicationException(
+                    "This comment changed since you loaded it. Reload and try again.",
+                    "STALE_VERSION", 409);
+        }
+        if (!entity.isDeleted()) {
+            String reason = normalizeReason(rawReason);
+            String code = reasonCode == null || reasonCode.isBlank()
+                    ? (DEFAULT_MODERATION_REASON.equals(reason) ? REASON_CODE_INAPPROPRIATE : REASON_CODE_CUSTOM)
+                    : reasonCode;
+            softDelete(entity, reason, code, actorUsername, "ADMIN", "DELETED_BY_MODERATOR");
+        }
+        CommentEntity current = coreCommentService.findByUuid(uuid).orElse(entity);
+        return toView(current, indexParents(List.of(current)));
+    }
+
+    /**
+     * Scope check for the ADMIN moderation surface. The requirement is that an
+     * administrator may remove a comment on ANY thread, so this only proves the
+     * comment exists; the target type is deliberately not restricted. Product
+     * discussion is covered too: a seller's page is exactly where an
+     * inappropriate comment is most likely to be reported.
+     */
+    public void requireModeratable(String uuid) {
+        coreCommentService.findByUuid(uuid)
+                .orElseThrow(() -> new ApplicationException("Comment not found.", 404));
+    }
+
+    private void softDelete(CommentEntity entity, String reason, String reasonCode,
+            String actorUsername, String actorKind, String eventType) {
         if (entity.isDeleted()) {
             return;
         }
+        Timestamp now = new Timestamp(System.currentTimeMillis());
         entity.setDeleted(true);
+        // The text is cleared, not retained: a moderator removal must not leave
+        // the offending words readable through any other surface. The reason is
+        // what the reader sees instead.
         entity.setContent("");
-        coreCommentService.save(entity);
-        log.info("Comment {} deleted by {}", entity.getUuid(), entity.getAuthorUsername());
+        entity.setVersion(entity.getVersion() + 1);
+        entity.setDeletedAt(now);
+        entity.setDeletedBy(actorUsername);
+        entity.setDeletionActorKind(actorKind);
+        entity.setDeletionReason(reason);
+        entity.setDeletionReasonCode(reasonCode);
+        CommentEntity saved = coreCommentService.save(entity);
+        recordEvent(saved.getId(), eventType, actorUsername, actorKind,
+                reason == null ? reasonCode : reasonCode + ": " + reason);
+        log.info("Comment {} deleted by {} ({})", entity.getUuid(), actorUsername, actorKind);
+    }
+
+    private void recordEvent(Long commentId, String eventType, String actorUsername, String actorKind,
+            String detail) {
+        CommentModerationEventEntity event = new CommentModerationEventEntity();
+        event.setUuid(UUID.randomUUID().toString());
+        event.setCommentId(commentId);
+        event.setEventType(eventType);
+        event.setActorUsername(actorUsername);
+        event.setActorKind(actorKind);
+        event.setDetail(truncate(detail, 2000));
+        event.setOccurredAt(new Timestamp(System.currentTimeMillis()));
+        coreCommentService.saveEvent(event);
+    }
+
+    private static String normalizeReason(String rawReason) {
+        String reason = rawReason == null ? "" : rawReason.trim();
+        if (reason.isEmpty()) {
+            reason = DEFAULT_MODERATION_REASON;
+        }
+        if (reason.length() > MAX_REASON_LENGTH) {
+            throw new ApplicationException(
+                    "The reason is longer than " + MAX_REASON_LENGTH + " characters.", 400);
+        }
+        return reason;
     }
 
     private void requireAuthor(CommentEntity entity, String callerUsername) {
@@ -389,6 +492,12 @@ public class CommentDomain {
         view.setAuthorDisplayName(displayName(entity, parents.authorNames()));
         view.setContent(entity.getContent());
         view.setDeleted(entity.isDeleted());
+        view.setVersion(entity.getVersion());
+        view.setDeletionReason(entity.getDeletionReason());
+        view.setDeletionReasonCode(entity.getDeletionReasonCode());
+        view.setDeletedAt(entity.getDeletedAt());
+        view.setDeletedBy(entity.getDeletedBy());
+        view.setDeletionActorKind(entity.getDeletionActorKind());
         view.setCreatedAt(entity.getCreatedAt());
         view.setEditedAt(entity.getEditedAt());
         view.setLastActivityAt(entity.getLastActivityAt());

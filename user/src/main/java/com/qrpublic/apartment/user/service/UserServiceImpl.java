@@ -429,7 +429,12 @@ public class UserServiceImpl implements UserService {
                     + "or the OTP recipient are missing.");
         }
 
-        Optional<UserEntity> account = userEntityRepository.findByUsername(userName);
+        // findByUsername carries @Lock(PESSIMISTIC_WRITE), which Hibernate refuses
+        // outside a transaction ("Query requires transaction be in progress"). The
+        // lock is scoped to this read only: the SMTP send below stays outside the
+        // transaction, so a 10-second mail timeout can never hold a row lock.
+        Optional<UserEntity> account = transactionTemplate.execute(
+                status -> userEntityRepository.findByUsername(userName));
         if (account.isEmpty()) {
             return Result.error(404, "User not found: " + userName);
         }

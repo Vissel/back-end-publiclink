@@ -40,7 +40,7 @@ class MailSenderServiceTest {
 
     private static final String FROM = "jadenguyen916@gmail.com";
     private static final String PASSWORD = "app-password";
-    private static final String RECIPIENT = "jellyNg0701@proton.me";
+    private static final String RECIPIENT = "jelly1512@proton.me";
     private static final String MODULE_REPLY_TO = "support@share-link.top";
 
     @Mock
@@ -188,7 +188,7 @@ class MailSenderServiceTest {
 
     @Test
     void maskHidesMostOfTheLocalPartAndKeepsTheDomain() {
-        assertThat(MailSenderService.mask(RECIPIENT)).isEqualTo("je*********@proton.me");
+        assertThat(MailSenderService.mask(RECIPIENT)).isEqualTo("je*******@proton.me");
         assertThat(MailSenderService.mask("a@b.c")).isEqualTo("a@b.c");
         assertThat(MailSenderService.mask("ab@b.c")).isEqualTo("a*@b.c");
         assertThat(MailSenderService.mask("no-at-sign")).isEqualTo("no********");

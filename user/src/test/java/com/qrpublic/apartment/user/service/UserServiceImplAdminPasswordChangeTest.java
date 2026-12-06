@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -31,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -54,8 +56,8 @@ class UserServiceImplAdminPasswordChangeTest {
     private static final String USERNAME = "admin";
     private static final String USER_ID = "user-id-1";
     private static final String SELLER = "seller01";
-    private static final String RECIPIENT = "jellyNg0701@proton.me";
-    private static final String MASKED = "je*********@proton.me";
+    private static final String RECIPIENT = "jelly1512@proton.me";
+    private static final String MASKED = "je*******@proton.me";
     private static final String TICKET = "ticket-1";
     private static final String OTP = "287082";
     private static final String NEXT = "newsecret456";
@@ -152,6 +154,25 @@ class UserServiceImplAdminPasswordChangeTest {
         assertThat(result.getData().getExpiresInSeconds()).isEqualTo(TTL);
         assertThat(result.getData().getMessage()).contains(MASKED);
         verify(mailTemplates).adminOtp(eq(USERNAME), anyString(), eq(TTL), eq(RECIPIENT), isNull());
+    }
+
+    /**
+     * Regression for the 2026-12 production 500: findByUsername is declared with
+     * @Lock(PESSIMISTIC_WRITE), and Hibernate refuses a pessimistic lock outside a
+     * transaction. The read must open one, and it must close before the blocking
+     * SMTP call so a slow provider never holds the user row.
+     */
+    @Test
+    void theLockedReadRunsInATransactionThatEndsBeforeTheMailSend() {
+        mailAndTicketAreReady();
+        storedAccount("Admin");
+
+        service.doRequestAdminPasswordChange(USERNAME);
+
+        InOrder order = inOrder(transactionManager, mailSenderService);
+        order.verify(transactionManager).getTransaction(any());
+        order.verify(transactionManager).commit(any());
+        order.verify(mailSenderService).sendBlocking(any());
     }
 
     @Test

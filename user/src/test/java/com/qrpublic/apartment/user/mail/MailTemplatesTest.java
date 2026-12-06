@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MailTemplatesTest {
 
-    private static final String RECIPIENT = "jellyNg0701@proton.me";
+    private static final String RECIPIENT = "jelly1512@proton.me";
 
     private final MailTemplates templates = new MailTemplates();
 

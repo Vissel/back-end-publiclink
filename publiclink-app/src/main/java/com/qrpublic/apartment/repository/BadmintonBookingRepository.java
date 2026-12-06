@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -17,6 +18,7 @@ import java.util.Optional;
 public interface BadmintonBookingRepository extends JpaRepository<BadmintonBooking, Long> {
         Optional<BadmintonBooking> findByBookingCode(String bookingCode);
 
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT b FROM BadmintonBooking b WHERE b.bookingCode = :bookingCode")
         Optional<BadmintonBooking> findByBookingCodeForUpdate(@Param("bookingCode") String bookingCode);

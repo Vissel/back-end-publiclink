@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -93,6 +94,7 @@ public interface PaymentPlanUserRepository extends JpaRepository<PaymentPlanUser
                         "WHERE u.userName = :username ORDER BY ppu.createdAt DESC")
         List<PaymentPlanUser> findAllByUserName(@Param("username") String username);
 
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT ppu FROM PaymentPlanUser ppu JOIN ppu.user u " +
                         "WHERE u.userName = :username AND ppu.planState = 'ACTIVE' " +
@@ -106,6 +108,7 @@ public interface PaymentPlanUserRepository extends JpaRepository<PaymentPlanUser
          * Locked variant of {@link #findUsableActiveByUserNameAndGroup}, so a
          * generation can only ever spend a slot of the right purpose group.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT ppu FROM PaymentPlanUser ppu JOIN ppu.user u JOIN ppu.plan p " +
                         "WHERE u.userName = :username AND ppu.planState = 'ACTIVE' " +
@@ -117,6 +120,7 @@ public interface PaymentPlanUserRepository extends JpaRepository<PaymentPlanUser
                         @Param("now") java.sql.Timestamp now,
                         @Param("planGroup") String planGroup);
 
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT ppu FROM PaymentPlanUser ppu WHERE ppu.planUserCode IN :codes")
         List<PaymentPlanUser> findByPlanUserCodeInForUpdate(@Param("codes") List<String> planUserCodes);
@@ -126,6 +130,7 @@ public interface PaymentPlanUserRepository extends JpaRepository<PaymentPlanUser
          * consume: both mutate used_count and must not interleave with each
          * other or with a concurrent creation.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT ppu FROM PaymentPlanUser ppu WHERE ppu.planUserCode = :code")
         java.util.Optional<PaymentPlanUser> findByPlanUserCodeForUpdate(@Param("code") String code);

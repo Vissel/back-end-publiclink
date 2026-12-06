@@ -17,6 +17,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -76,6 +80,9 @@ class ProductMediaAssetDomainTest {
     @Autowired
     private RequestRepository requestRepository;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @MockitoBean
     private CallerRoleService callerRoleService;
 
@@ -110,6 +117,30 @@ class ProductMediaAssetDomainTest {
         assertThat(store.resolveForRead(asset.getStorageKey())).exists();
         // The file is stored under a generated name, never the client's.
         assertThat(asset.getStorageKey()).doesNotContain("photo");
+    }
+
+    /**
+     * The production upload 500: the ownership check used findByReqUUID, whose
+     * PESSIMISTIC_READ lock Hibernate refuses outside a transaction, so every
+     * upload answered an empty 500 while this test class passed (its own
+     * transaction hid the problem). Suspending that transaction reproduces the
+     * request thread, and the test fails again if the locked finder comes back.
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void anUploadWorksOnARequestThreadThatHasNoTransaction() {
+        Request committed = new Request();
+        committed.setReqUUID(UUID.randomUUID().toString());
+        committed.setSellerName("seller");
+        // The rows @BeforeEach wrote live in the now-suspended transaction, so the
+        // request this test reads has to be committed on its own first.
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> requestRepository.save(committed));
+
+        ProductMediaAsset asset = assetDomain.store(upload(PNG_BYTES, "photo.png", "image/png"),
+                committed.getReqUUID(), "seller");
+
+        assertThat(asset.getState()).isEqualTo(ProductMediaAsset.STATE_READY);
+        assertThat(asset.getRequestUuid()).isEqualTo(committed.getReqUUID());
     }
 
     @Test

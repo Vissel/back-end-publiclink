@@ -7,19 +7,23 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
 
 public interface ProductRepository extends JpaRepository<Product, Long> {
 
+    @Transactional
     @Lock(LockModeType.PESSIMISTIC_READ)
     List<Product> findProductsByRequest(Request request);
 
+    @Transactional
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Product p WHERE p.request = :request")
     List<Product> findProductsByRequestWithWriteLock(@Param("request") Request request);
 
+    @Transactional
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("SELECT p FROM Product p WHERE p.request.reqId IN :requestIds")
     List<Product> findProductsByRequestIds(@Param("requestIds") List<Long> requestIds);

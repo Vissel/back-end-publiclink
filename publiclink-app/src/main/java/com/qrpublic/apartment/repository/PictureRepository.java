@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -58,6 +59,7 @@ public interface PictureRepository extends JpaRepository<Picture, Long> {
      * {@code Picture}, so without it a row read earlier in the same persistence
      * context would still report no asset.
      */
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE Picture pic SET pic.assetId = :assetId WHERE pic.picId = :picId")
     int attachAsset(@Param("picId") Long picId, @Param("assetId") String assetId);

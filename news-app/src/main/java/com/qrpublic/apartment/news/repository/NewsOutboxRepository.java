@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -24,6 +25,7 @@ public interface NewsOutboxRepository extends JpaRepository<NewsOutboxEntity, Lo
                         + "ORDER BY o.nextAttemptAt ASC, o.id ASC")
         List<NewsOutboxEntity> findDue(@Param("now") Timestamp now, Pageable pageable);
 
+        @Transactional
         @Modifying(clearAutomatically = true)
         @Query("UPDATE NewsOutboxEntity o SET o.leaseUntil = :leaseUntil, o.updatedAt = :now "
                         + "WHERE o.id = :id AND (o.leaseUntil IS NULL OR o.leaseUntil < :now)")

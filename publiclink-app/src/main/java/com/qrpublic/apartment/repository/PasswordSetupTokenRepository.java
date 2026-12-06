@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
@@ -19,6 +20,7 @@ public interface PasswordSetupTokenRepository extends JpaRepository<PasswordSetu
          * Lock the row while validating + consuming so two submits on the same
          * link cannot both pass.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT t FROM PasswordSetupToken t WHERE t.tokenCode = :tokenCode")
         Optional<PasswordSetupToken> findByTokenCodeForUpdate(@Param("tokenCode") String tokenCode);

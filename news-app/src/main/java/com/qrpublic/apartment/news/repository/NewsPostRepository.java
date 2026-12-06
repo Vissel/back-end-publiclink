@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -61,6 +62,7 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
          * insert/delete must reach the DB before anything re-reads the post, and
          * clearAutomatically drops the stale entity the counts were read from.
          */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsPostEntity p SET p.upCount = p.upCount + :dUp, "
                         + "p.downCount = p.downCount + :dDown, p.score = p.score + :dScore "
@@ -71,6 +73,7 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
                         @Param("dScore") int dScore);
 
         /** Share counter bump; same flush/clear reasoning as the vote delta. */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsPostEntity p SET p.shareCount = p.shareCount + 1 WHERE p.id = :postId")
         int incrementShare(@Param("postId") Long postId);
@@ -89,6 +92,7 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
          * moderation request, so delete/restore/edit and the deadline worker can
          * never interleave on the same post.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT p FROM NewsPostEntity p WHERE p.id = :id")
         Optional<NewsPostEntity> lockById(@Param("id") Long id);
@@ -100,6 +104,7 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
          * (same title/body, same media) never reaches this method, so it cannot
          * bump content_revision and therefore cannot fulfil a moderation ask.
          */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsPostEntity p SET p.title = :title, p.body = :body, "
                         + "p.editedAt = :now, p.lastEditedBy = :actor, "
@@ -117,6 +122,7 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
          * (the old implementation erased the body) so the post can be restored
          * inside the 24 hour window and so its direct link can explain itself.
          */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsPostEntity p SET p.deleted = true, p.deletedAt = :now, "
                         + "p.deletedBy = :actor, p.deletedActorKind = :actorKind, "
@@ -136,6 +142,7 @@ public interface NewsPostRepository extends JpaRepository<NewsPostEntity, Long> 
          * restore queued against an older deletion can never resurrect a row that
          * was deleted again in the meantime.
          */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsPostEntity p SET p.deleted = false, p.deletedAt = NULL, p.deletedBy = NULL, "
                         + "p.deletedActorKind = NULL, p.deletionReason = NULL, p.deletionReasonCode = NULL, "

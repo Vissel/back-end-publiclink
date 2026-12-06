@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +31,7 @@ public interface SellerPaymentPlanRepository extends JpaRepository<SellerPayment
          * PLAN booking. Locked for update so concurrent bookings cannot
          * oversell the remaining days.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT p FROM SellerPaymentPlan p WHERE p.sellerPlanCode = :sellerPlanCode")
         Optional<SellerPaymentPlan> findBySellerPlanCodeForUpdate(@Param("sellerPlanCode") String sellerPlanCode);

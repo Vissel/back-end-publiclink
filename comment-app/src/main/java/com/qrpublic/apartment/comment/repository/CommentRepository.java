@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -24,6 +25,7 @@ public interface CommentRepository extends JpaRepository<CommentEntity, Long> {
          * and moderator delete both take this lock first, so a stale edit cannot
          * resurrect a comment that was removed a millisecond earlier.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT c FROM CommentEntity c WHERE c.uuid = :uuid")
         Optional<CommentEntity> lockByUuid(@Param("uuid") String uuid);
@@ -81,6 +83,7 @@ public interface CommentRepository extends JpaRepository<CommentEntity, Long> {
          * flushAutomatically matters: the bulk update bypasses the persistence
          * context, so the reply's own pending insert must reach the DB first.
          */
+        @Transactional
         @Modifying(flushAutomatically = true)
         @Query("UPDATE CommentEntity c SET c.lastActivityAt = :when WHERE c.id = :rootId")
         int bumpRoot(@Param("rootId") Long rootId, @Param("when") Timestamp when);

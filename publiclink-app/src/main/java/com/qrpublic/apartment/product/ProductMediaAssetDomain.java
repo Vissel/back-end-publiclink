@@ -290,6 +290,10 @@ public class ProductMediaAssetDomain {
         if (blank(caller)) {
             throw new ApplicationException("Sign in to upload product media.", 401);
         }
+        // Unlocked read on purpose: the upload runs on the request thread with no
+        // transaction, and findByReqUUID's PESSIMISTIC_READ lock is refused there
+        // ("Query requires transaction be in progress"), which was the upload 500.
+        // Nothing here mutates the row, so the lock bought nothing.
         Request request = requestRepository.findByReqUUID(requestUuid.trim())
                 .orElseThrow(() -> new ApplicationException("Request not found: " + requestUuid, 404));
         String username = caller.trim();

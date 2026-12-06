@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -21,6 +22,7 @@ public interface YogaBookingRepository extends JpaRepository<YogaBooking, Long> 
          * Payment updates lock the row so a buyer confirmation and a seller
          * correction cannot interleave and silently undo each other.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT b FROM YogaBooking b WHERE b.bookingCode = :bookingCode")
         Optional<YogaBooking> findByBookingCodeForUpdate(@Param("bookingCode") String bookingCode);

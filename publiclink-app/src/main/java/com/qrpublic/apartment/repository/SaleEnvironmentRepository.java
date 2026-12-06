@@ -20,6 +20,7 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
 
         Optional<SaleEnvironment> findByPublicLink(String publicLink);
 
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT se FROM SaleEnvironment se LEFT JOIN FETCH se.request r WHERE r.reqUUID = :reqUUID")
         Optional<SaleEnvironment> findByPublicLinkWithWriteLock(@Param("reqUUID") String reqUUID);
@@ -90,6 +91,7 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
         @Query("SELECT se FROM SaleEnvironment se WHERE se.state = true AND se.willEndedAt < :now")
         List<SaleEnvironment> findExpiredEnvironments(@Param("now") Timestamp now);
 
+        @Transactional
         @Modifying
         @Query("UPDATE SaleEnvironment se SET se.state = false, se.endedAt = :now " +
                         "WHERE se.envId = :envId AND se.state = true")
@@ -101,6 +103,7 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
          * out and the reactivated link would still report its old end; a bulk update
          * writes the column directly.
          */
+        @Transactional
         @Modifying
         @Query("UPDATE SaleEnvironment se SET se.endedAt = NULL WHERE se.envId = :envId")
         int clearEndedAt(@Param("envId") String envId);

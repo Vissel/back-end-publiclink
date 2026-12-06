@@ -180,8 +180,9 @@ class SaleSpaceServiceImplTest {
 
                 Product updated = productRepository.findByIdWithPicMaps(product.getProductId()).orElseThrow();
                 @SuppressWarnings("unchecked")
+                // Legacy read: an empty media map still means "use the entities".
                 List<ProductDTO> response = (List<ProductDTO>) ReflectionTestUtils
-                                .invokeMethod(saleSpaceService, "toProductDTOs", List.of(updated), Map.of());
+                                .invokeMethod(saleSpaceService, "toProductDTOs", List.of(updated), Map.of(), false);
                 assertThat(response).hasSize(1);
                 assertThat(response.getFirst().getDescription()).isEqualTo("Updated description");
                 assertThat(response.getFirst().getListPicProMap())
@@ -322,6 +323,47 @@ class SaleSpaceServiceImplTest {
                 assertThat(pictures.get(0).getUrl()).isNull();
                 assertThat(pictures.get(0).getData()).isEqualTo(IMAGE_DATA);
                 assertThat(pictures.get(1).getData()).isEqualTo(IMAGE_DATA);
+        }
+
+        /**
+         * The production 500: a reference-mode read with no media rows at all used
+         * to fall back to the lazy entity collection, which no longer has a session
+         * behind it - LazyInitializationException, surfaced as an empty 500 body.
+         */
+        @Test
+        void aReferenceReadWithoutMediaRowsDoesNotTouchTheLazyGallery() {
+                GetSaleSpaceResponse response = ReflectionTestUtils.invokeMethod(
+                                saleSpaceService,
+                                "buildGetSaleSpaceResponse",
+                                new SaleEnvironment(request),
+                                List.of(),
+                                List.of(product),
+                                null,
+                                false,
+                                request.getReqUUID(),
+                                Map.of(),
+                                true);
+
+                assertThat(response.getListProduct()).hasSize(1);
+                assertThat(response.getListProduct().getFirst().getListPicProMap()).isEmpty();
+        }
+
+        @Test
+        void aRequestWithoutProductsReportsZeroAvailableInsteadOfThrowing() {
+                GetSaleSpaceResponse response = ReflectionTestUtils.invokeMethod(
+                                saleSpaceService,
+                                "buildGetSaleSpaceResponse",
+                                new SaleEnvironment(request),
+                                List.of(),
+                                List.of(),
+                                null,
+                                false,
+                                request.getReqUUID(),
+                                Map.of(),
+                                true);
+
+                assertThat(response.getListProduct()).isEmpty();
+                assertThat(response.getAvailableAmount()).isZero();
         }
 
         @SuppressWarnings("unchecked")

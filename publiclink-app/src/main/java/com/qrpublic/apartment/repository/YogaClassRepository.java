@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalTime;
 import java.util.List;
@@ -41,6 +42,7 @@ public interface YogaClassRepository extends JpaRepository<YogaClass, Long> {
          * Serialize capacity checks per weekly occurrence: the concrete date
          * maps back to the ISO weekday of the class row.
          */
+        @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT c FROM YogaClass c WHERE c.classCode = :classCode")
         Optional<YogaClass> findByClassCodeForUpdate(@Param("classCode") String classCode);

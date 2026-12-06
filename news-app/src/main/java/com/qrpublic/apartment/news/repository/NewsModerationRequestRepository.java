@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -73,6 +74,7 @@ public interface NewsModerationRequestRepository extends JpaRepository<NewsModer
          * PENDING so a second actor (poster edit racing the deadline worker) cannot
          * overwrite an outcome that already happened.
          */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsModerationRequestEntity r SET r.status = :status, r.pendingKey = NULL, "
                         + "r.completedBy = :completedBy, r.completedActorKind = :actorKind, "

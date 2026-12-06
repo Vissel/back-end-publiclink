@@ -143,7 +143,7 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                         : Collections.emptyMap();
 
                 return buildGetSaleSpaceResponse(saleEnvironment, orders, products, userModel, isValidSellerView,
-                        requestUUID, mediaByProduct);
+                        requestUUID, mediaByProduct, referenceMedia);
             }
 
             private boolean checkValidSellerView(UserModel userModel, String loggedInUsername,
@@ -237,6 +237,18 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
             boolean isValidSellerView,
             String requestUUID,
             Map<Long, List<PictureDTO>> mediaByProduct) {
+        return buildGetSaleSpaceResponse(saleEnvironment, orders, products, userModel, isValidSellerView,
+                requestUUID, mediaByProduct, false);
+    }
+
+    private GetSaleSpaceResponse buildGetSaleSpaceResponse(SaleEnvironment saleEnvironment,
+            List<Order> orders,
+            List<Product> products,
+            UserModel userModel,
+            boolean isValidSellerView,
+            String requestUUID,
+            Map<Long, List<PictureDTO>> mediaByProduct,
+            boolean referenceMedia) {
         GetSaleSpaceResponse response = new GetSaleSpaceResponse();
         response.setReqUuid(requestUUID);
         response.setSellerFullName(userModel == null ? null : userModel.getName());
@@ -270,7 +282,7 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         if (isValidSellerView) {
             response.setListOrder(toOrderDTOs(orders, saleEnvironment.getPublicLink()));
         }
-        response.setListProduct(toProductDTOs(products, mediaByProduct));
+        response.setListProduct(toProductDTOs(products, mediaByProduct, referenceMedia));
         response.setAvailableAmount(calculateAvailableAmount(products, orders));
         response.setProductType(products.isEmpty() || products.get(0).getProductType() == null
                 ? "STANDARD"
@@ -280,6 +292,12 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
     }
 
     private int calculateAvailableAmount(List<Product> products, List<Order> orders) {
+        // A request with no product rows reaches this point (requestId null or an
+        // empty product list); getFirst() used to throw NoSuchElementException and
+        // surface as an empty-bodied 500 on the public link.
+        if (products == null || products.isEmpty()) {
+            return 0;
+        }
         int orderedAmount = orders.stream().mapToInt(Order::getAmount).sum();
         return products.getFirst().getTotal_amount() - orderedAmount;
     }
@@ -362,18 +380,26 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         return true;
     }
 
-    private List<ProductDTO> toProductDTOs(List<Product> products, Map<Long, List<PictureDTO>> mediaByProduct) {
+    private List<ProductDTO> toProductDTOs(List<Product> products, Map<Long, List<PictureDTO>> mediaByProduct,
+            boolean referenceMedia) {
         if (products == null || products.isEmpty()) {
             return Collections.emptyList();
         }
+        Map<Long, List<PictureDTO>> media = mediaByProduct == null
+                ? Collections.emptyMap()
+                : mediaByProduct;
         List<ProductDTO> result = new ArrayList<>();
         for (Product p : products) {
-            // A reference-mode read supplies the gallery from its own metadata
-            // query; anything else (an empty map) is taken from the loaded
-            // entities, which is how every other caller keeps working.
-            List<PictureDTO> pictures = mediaByProduct == null || mediaByProduct.isEmpty()
-                    ? inlinePicturesOf(p)
-                    : mediaByProduct.getOrDefault(p.getProductId(), Collections.emptyList());
+            // A reference-mode read must NEVER fall back to the entity collection:
+            // those products were fetched without it (findProductsForMediaReferenceRead
+            // leaves listPicProMap lazy) and this method runs with no open session, so
+            // touching it throws LazyInitializationException - which reached the public
+            // page as an empty-bodied 500 whenever a request had no media rows at all.
+            // An empty gallery is the correct answer in that case. Every other caller
+            // still reads the entities, which is what inlinePicturesOf does.
+            List<PictureDTO> pictures = referenceMedia
+                    ? media.getOrDefault(p.getProductId(), Collections.emptyList())
+                    : inlinePicturesOf(p);
             ProductDTO dto = new ProductDTO(p.getProductName(), p.getAmount(), p.getUnit(),
                     p.getPrice(), p.getTotal_amount(), pictures);
             dto.setProductId(p.getProductId());

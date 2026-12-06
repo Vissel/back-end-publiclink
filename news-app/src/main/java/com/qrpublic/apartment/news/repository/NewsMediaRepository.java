@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -30,12 +31,14 @@ public interface NewsMediaRepository extends JpaRepository<NewsMediaEntity, Long
          * Detaches one attachment. Detaching, not deleting, keeps the bytes and the
          * row so an admin restore within the window brings the post back intact.
          */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsMediaEntity m SET m.active = false, m.detachedAt = :now "
                         + "WHERE m.postId = :postId AND m.uuid = :uuid AND m.active = true")
         int detach(@Param("postId") Long postId, @Param("uuid") String uuid, @Param("now") Timestamp now);
 
         /** Rewrites the display order of one still-active attachment. */
+        @Transactional
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query("UPDATE NewsMediaEntity m SET m.ordinal = :ordinal "
                         + "WHERE m.postId = :postId AND m.uuid = :uuid AND m.active = true")

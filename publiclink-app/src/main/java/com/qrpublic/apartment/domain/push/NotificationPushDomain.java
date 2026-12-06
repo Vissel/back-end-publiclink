@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import nl.martijndwars.webpush.Notification;
 import nl.martijndwars.webpush.PushService;
 import org.apache.http.HttpResponse;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.Security;
 import java.util.Collection;
 import java.util.List;
 
@@ -70,8 +72,23 @@ public class NotificationPushDomain {
     /** Built on first use: an unconfigured server must still boot and notify. */
     private volatile PushService pushService;
 
+    /** Sticky: a key pair that failed to build stays failed for this process. */
+    private volatile boolean pushKeysUnusable;
+
+    /**
+     * Whether push can actually be delivered.
+     * <p>
+     * Two non-blank strings are not enough. Pushing needs a usable P-256 pair,
+     * and a swapped, truncated or otherwise invalid pair throws when the client
+     * is built. Reporting "configured" from the strings alone handed the browser
+     * a key this server could never sign for; the browser then refused the
+     * subscription with InvalidAccessError and the console blamed the browser.
+     */
     public boolean isConfigured() {
-        return notBlank(vapidPublicKey) && notBlank(vapidPrivateKey);
+        if (!notBlank(vapidPublicKey) || !notBlank(vapidPrivateKey)) {
+            return false;
+        }
+        return pushService() != null;
     }
 
     public String getPublicKey() {
@@ -179,16 +196,40 @@ public class NotificationPushDomain {
         if (local != null) {
             return local;
         }
+        if (pushKeysUnusable) {
+            return null;
+        }
         synchronized (this) {
-            if (pushService == null) {
+            if (pushService == null && !pushKeysUnusable) {
                 try {
+                    ensureBouncyCastle();
                     pushService = new PushService(vapidPublicKey, vapidPrivateKey, vapidSubject);
                 } catch (Exception e) {
+                    // Remembered so a broken pair is logged once instead of on
+                    // every notification the fan-out is asked about.
+                    pushKeysUnusable = true;
                     log.error("Push keys are unusable, browser push disabled: {}", e.getMessage());
                     return null;
                 }
             }
             return pushService;
+        }
+    }
+
+    /**
+     * web-push loads its keys through the BouncyCastle provider but never
+     * registers it - only its command line tool does - so without this every
+     * PushService construction dies with NoSuchProviderException and push
+     * silently never sends. Registering is JVM-wide, hence the name check.
+     */
+    private static void ensureBouncyCastle() {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) != null) {
+            return;
+        }
+        synchronized (NotificationPushDomain.class) {
+            if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+                Security.addProvider(new BouncyCastleProvider());
+            }
         }
     }
 

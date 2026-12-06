@@ -59,10 +59,10 @@ class ChatServiceSystemMessageTest {
         model.setDirection(ChatDirectionEnum.ADMIN);
         model.setStatus(ChatStatusEnum.SENT);
         model.setContent("Booking confirmed.");
-        when(chatMessageDomain.saveSystemMessage("player01", "Booking confirmed.")).thenReturn(model);
+        when(chatMessageDomain.saveSystemMessage("player01", "Booking confirmed.", null)).thenReturn(model);
 
         Result<ChatMessageResponse> result = service.systemMessage(
-                new ChatSystemMessageRequest(" player01 ", "Booking confirmed."));
+                new ChatSystemMessageRequest(" player01 ", "Booking confirmed.", null));
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(result.getData().getId()).isEqualTo(30L);
@@ -70,16 +70,20 @@ class ChatServiceSystemMessageTest {
         assertThat(result.getData().getDirection()).isEqualTo("ADMIN");
         assertThat(result.getData().getStatus()).isEqualTo("SENT");
         assertThat(result.getData().getContent()).isEqualTo("Booking confirmed.");
-        verify(chatMessageDomain).saveSystemMessage("player01", "Booking confirmed.");
+        // ChatService always calls the three-argument overload, passing the
+        // request's sourceEventId straight through.
+        verify(chatMessageDomain).saveSystemMessage("player01", "Booking confirmed.", null);
     }
 
     static Stream<ChatSystemMessageRequest> blankSystemMessages() {
+        // The third argument is sourceEventId, an optional idempotency key from
+        // the producing service; these cases all leave it unset.
         return Stream.of(
-                new ChatSystemMessageRequest(null, "Booking confirmed."),
-                new ChatSystemMessageRequest("", "Booking confirmed."),
-                new ChatSystemMessageRequest("   ", "Booking confirmed."),
-                new ChatSystemMessageRequest("player01", null),
-                new ChatSystemMessageRequest("player01", ""),
-                new ChatSystemMessageRequest("player01", "   "));
+                new ChatSystemMessageRequest(null, "Booking confirmed.", null),
+                new ChatSystemMessageRequest("", "Booking confirmed.", null),
+                new ChatSystemMessageRequest("   ", "Booking confirmed.", null),
+                new ChatSystemMessageRequest("player01", null, null),
+                new ChatSystemMessageRequest("player01", "", null),
+                new ChatSystemMessageRequest("player01", "   ", null));
     }
 }

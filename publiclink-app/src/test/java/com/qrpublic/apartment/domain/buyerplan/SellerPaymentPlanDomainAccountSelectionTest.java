@@ -154,7 +154,8 @@ class SellerPaymentPlanDomainAccountSelectionTest {
                 .thenReturn(Optional.of(new com.qrpublic.apartment.entity.User()));
         when(coreSellerPaymentPlanService.createPlan(eq("env-1"), eq("seller01"), anyString(), eq("nguyen.a"),
                 any(), anyInt(), any(), anyString()))
-                .thenReturn(SellerPlanModel.builder().sellerPlanCode("p1").envId("env-1").buyerUsername("nguyen.a").build());
+                .thenReturn(SellerPlanModel.builder().sellerPlanCode("p1").envId("env-1").buyerUsername("nguyen.a")
+                        .build());
         when(accountPasswordStatusService.isPasswordSet("nguyen.a")).thenReturn(true);
 
         PlanAccountRequest acc = new PlanAccountRequest();

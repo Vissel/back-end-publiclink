@@ -18,7 +18,9 @@ public class SellerPlanAccountSearchResponse {
     public static final String GROUP_BUYER_USERNAME = "BUYER_USERNAME";
     public static final String GROUP_SELLER_NAME = "SELLER_NAME";
     public static final String GROUP_SELLER_USERNAME = "SELLER_USERNAME";
-    /** No group matched; the frontend may then offer explicit new-account creation. */
+    /**
+     * No group matched; the frontend may then offer explicit new-account creation.
+     */
     public static final String GROUP_NONE = "NONE";
 
     private List<SellerPlanAccountView> accounts;

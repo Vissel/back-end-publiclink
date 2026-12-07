@@ -398,7 +398,10 @@ public class SellerPaymentPlanDomain {
         return view;
     }
 
-    /** The business type to give a local row: SELLER if the identity holds it, else BUYER. */
+    /**
+     * The business type to give a local row: SELLER if the identity holds it, else
+     * BUYER.
+     */
     private String identityRole(AccountDTO identity) {
         List<String> roles = identity.getRoles();
         if (roles != null && roles.stream().anyMatch(UserType.SELLER.name()::equalsIgnoreCase)) {
@@ -473,7 +476,8 @@ public class SellerPaymentPlanDomain {
                             : result.getErrorMessage(),
                     result.getErrorCode() > 0 ? result.getErrorCode() : 502);
         }
-        throw new ApplicationException("Could not derive a free username for this buyer. Please pick an existing account.",
+        throw new ApplicationException(
+                "Could not derive a free username for this buyer. Please pick an existing account.",
                 409);
     }
 

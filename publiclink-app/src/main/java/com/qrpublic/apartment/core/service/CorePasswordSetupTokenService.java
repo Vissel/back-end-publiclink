@@ -79,4 +79,16 @@ public class CorePasswordSetupTokenService {
         return !token.isUsed()
                 && token.getExpiresAt().getTime() >= coreTimezoneService.getNow().getTime();
     }
+
+    /**
+     * Whether a SETUP link was ever issued for this username by this seller. It
+     * is the provenance that authorizes a resend: only an account the seller
+     * provisioned themselves may be re-linked. Attaching an existing account to
+     * a plan writes no such token, so it never grants this.
+     */
+    @Transactional(readOnly = true)
+    public boolean wasSetupLinkIssued(String username, String sellerUsername) {
+        return passwordSetupTokenRepository.existsByPurposeAndUsernameAndRequestedBy(
+                PURPOSE_SETUP, username, sellerUsername);
+    }
 }

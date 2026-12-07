@@ -65,6 +65,15 @@ public interface UserService {
      */
     Mono<Result<UserCreateResponse>> generateAccount(String userName, String fullName, String role);
 
+    /**
+     * Create-only provisioning: installs a generated first password (never
+     * returned) and re-arms must-change-password for a brand-new username. Unlike
+     * {@link #generateAccount}, which resets whatever account already holds that
+     * name, this refuses with 409 and mutates nothing when the username is taken,
+     * so the yoga buyer-plan NEW branch can never hijack an existing identity.
+     */
+    Mono<Result<UserCreateResponse>> createAccountOnly(String userName, String fullName, String role);
+
     Mono<Result<ChangePasswordResponse>> changePassword(ChangePasswordRequest changePasswordRequest);
 
     /**

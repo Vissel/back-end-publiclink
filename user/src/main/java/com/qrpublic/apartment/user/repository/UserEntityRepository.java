@@ -52,17 +52,27 @@ public interface UserEntityRepository extends JpaRepository<UserEntity, String> 
     String FILTER_ACTIVE = "ACTIVE";
     String FILTER_INACTIVE = "INACTIVE";
 
+    /**
+     * The LIKE escape character. It is {@code !} rather than the conventional
+     * backslash so the JPQL literal needs no double-escaping. Callers build the
+     * full match pattern (see {@code AccountManageService}): the admin screen
+     * keeps {@code %}/{@code _} as wildcards, while the buyer-plan picker escapes
+     * them for a literal contains. Either way the escape character itself is
+     * doubled so a stray {@code !} in the input still matches a literal {@code !}.
+     */
+    char LIKE_ESCAPE = '!';
+
     @Query("select u from UserEntity u where "
-            + "(:username is null or lower(u.username) like concat('%', lower(:username), '%')) "
-            + "and (:name is null or lower(u.fullName) like concat('%', lower(:name), '%')) "
+            + "(:usernamePattern is null or lower(u.username) like :usernamePattern escape '!') "
+            + "and (:namePattern is null or lower(u.fullName) like :namePattern escape '!') "
             + "and (:activeFilter is null "
             + "     or (:activeFilter = 'ACTIVE' and (u.isActive = true or u.isActive is null)) "
             + "     or (:activeFilter = 'INACTIVE' and u.isActive = false)) "
             + "and (:role is null or u.role = :role or exists (select 1 from UserRoleEntity r "
             + "     where r.userId = u.userId and r.role = :role)) "
             + "and (:usernames is null or u.username in :usernames)")
-    Page<UserEntity> searchAccounts(@Param("username") String username,
-            @Param("name") String name,
+    Page<UserEntity> searchAccounts(@Param("usernamePattern") String usernamePattern,
+            @Param("namePattern") String namePattern,
             @Param("activeFilter") String activeFilter,
             @Param("role") String role,
             @Param("usernames") Collection<String> usernames,

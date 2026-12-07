@@ -4,6 +4,7 @@ import lombok.Data;
 
 @Data
 public class UserCreateResponse {
+    private String userId;
     private String userName;
     private String password;
     private String fullName;

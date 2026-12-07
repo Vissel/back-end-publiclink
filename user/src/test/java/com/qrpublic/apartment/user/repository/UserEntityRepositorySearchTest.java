@@ -179,8 +179,14 @@ class UserEntityRepositorySearchTest {
 
     private Page<UserEntity> search(String username, String name, String activeFilter, String role,
             List<String> usernames) {
-        return userRepo.searchAccounts(username, name, activeFilter, role, usernames,
+        // searchAccounts now takes a prebuilt LIKE pattern; these cases want the
+        // plain contains semantics the admin screen uses (no wildcard escaping).
+        return userRepo.searchAccounts(pattern(username), pattern(name), activeFilter, role, usernames,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "username")));
+    }
+
+    private static String pattern(String raw) {
+        return raw == null ? null : "%" + raw.toLowerCase() + "%";
     }
 
     private void account(String userId, String username, String fullName, String primaryRole,

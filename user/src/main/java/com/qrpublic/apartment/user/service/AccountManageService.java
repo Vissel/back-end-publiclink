@@ -91,9 +91,10 @@ public class AccountManageService {
 
         try {
             Collection<String> usernames = emptyToNull(request.getUsernames());
+            boolean literal = request.isLiteralSearch();
             Page<UserEntity> found = userEntityRepository.searchAccounts(
-                    blankToNull(request.getUsername()),
-                    blankToNull(request.getName()),
+                    containsPattern(request.getUsername(), literal),
+                    containsPattern(request.getName(), literal),
                     activeFilter(request.getActive()),
                     blankToNull(request.getRole()),
                     usernames,
@@ -301,6 +302,34 @@ public class AccountManageService {
 
     private static String blankToNull(String value) {
         return StringUtils.isBlank(value) ? null : value.trim();
+    }
+
+    /**
+     * Builds the {@code %…%} LIKE pattern for a contains search over a
+     * trimmed, lowercased input. The escape character is always doubled so a
+     * literal {@code !} still matches itself. When {@code literal} is set the
+     * wildcards {@code %} and {@code _} are escaped away too, giving the
+     * buyer-plan picker true substring semantics; the admin screen leaves it
+     * false so its operators keep wildcard search.
+     */
+    private static String containsPattern(String raw, boolean literal) {
+        String trimmed = blankToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        String lower = trimmed.toLowerCase();
+        StringBuilder pattern = new StringBuilder(lower.length() + 2);
+        pattern.append('%');
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            boolean wildcard = c == '%' || c == '_';
+            if (c == UserEntityRepository.LIKE_ESCAPE || (literal && wildcard)) {
+                pattern.append(UserEntityRepository.LIKE_ESCAPE);
+            }
+            pattern.append(c);
+        }
+        pattern.append('%');
+        return pattern.toString();
     }
 
     /**

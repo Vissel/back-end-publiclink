@@ -24,4 +24,11 @@ public interface PasswordSetupTokenRepository extends JpaRepository<PasswordSetu
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT t FROM PasswordSetupToken t WHERE t.tokenCode = :tokenCode")
         Optional<PasswordSetupToken> findByTokenCodeForUpdate(@Param("tokenCode") String tokenCode);
+
+        /**
+         * Whether this seller ever had a SETUP link issued for this username -
+         * the provenance that authorizes a resend. Attaching an existing account
+         * to a plan never writes such a token, so it grants no reset authority.
+         */
+        boolean existsByPurposeAndUsernameAndRequestedBy(String purpose, String username, String requestedBy);
 }

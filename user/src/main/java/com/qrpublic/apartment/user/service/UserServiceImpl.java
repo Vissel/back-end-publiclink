@@ -259,6 +259,54 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    public Mono<Result<UserCreateResponse>> createAccountOnly(String userName, String fullName, String role) {
+        return Mono.fromCallable(
+                () -> transactionTemplate.execute(status -> doCreateAccountOnly(userName, fullName, role)))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Create-only counterpart of {@link #doGenerateAccount}: a taken username is
+     * a refusal, never a reset. The pessimistic-lock read plus the unique
+     * username column make concurrent creation of the same brand-new name
+     * collide on the insert, which is caught and reported as 409 with nothing
+     * written, so the caller can retry with a different candidate.
+     */
+    protected Result<UserCreateResponse> doCreateAccountOnly(String userName, String fullName, String role) {
+        if (StringUtils.isBlank(userName)) {
+            return Result.error(400, "Username is required");
+        }
+        if (userEntityRepository.findByUsername(userName).isPresent()) {
+            return Result.error(409, "That username is already taken.");
+        }
+        String generatedPassword = generateFirstPassword();
+        String effectiveRole = StringUtils.isNotBlank(role) ? role : UserType.BUYER.name();
+        User user = new User();
+        user.setUsername(userName);
+        user.setPlainTextPassword(generatedPassword);
+        user.setFullName(fullName);
+        user.setRole(effectiveRole);
+        user.setIsActive(true);
+        user.setMustChangePassword(true);
+        UserEntity saved;
+        try {
+            saved = createNewUser(user);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // A concurrent creation won the unique index between the read above
+            // and this insert. Nothing of ours was written.
+            log.info("Create-only raced on username [{}], reporting taken", userName);
+            return Result.error(409, "That username is already taken.");
+        }
+        log.info("Created account-only [{}] role [{}] for setup-link provisioning", userName, effectiveRole);
+        UserCreateResponse response = new UserCreateResponse();
+        response.setUserId(saved.getUserId());
+        response.setUserName(saved.getUsername());
+        response.setFullName(saved.getFullName());
+        response.setRole(saved.getRole());
+        return success(response);
+    }
+
+    @Override
     public Mono<Result<ChangePasswordResponse>> changePassword(ChangePasswordRequest changePasswordRequest) {
         return Mono.fromCallable(() -> transactionTemplate.execute(status -> doChangePassword(changePasswordRequest)))
                 .subscribeOn(Schedulers.boundedElastic());

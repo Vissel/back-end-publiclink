@@ -9,6 +9,7 @@ import com.qrpublic.apartment.core.model.YogaEnvModel;
 import com.qrpublic.apartment.service.YogaSellerService;
 import com.qrpublic.apartment.template.ResponseEntityConvertor;
 import com.qrpublic.apartment.yoga.request.SellerPlanUpsertRequest;
+import com.qrpublic.apartment.yoga.response.SellerPlanAccountSearchResponse;
 import com.qrpublic.apartment.yoga.request.YogaBookingPaymentRequest;
 import com.qrpublic.apartment.yoga.request.YogaBookingToggleRequest;
 import com.qrpublic.apartment.yoga.request.YogaClassCopyRequest;
@@ -101,6 +102,23 @@ public class YogaSellerController {
                         @RequestBody SellerPlanUpsertRequest request,
                         @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String seller) {
                 return Mono.fromCallable(() -> yogaSellerService.createPlan(request, seller))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
+        }
+
+        /**
+         * Buyer-plan account picker. The query is searched across four role/field
+         * groups and the first with any match wins; the caller's page ownership
+         * and identity are enforced server-side.
+         */
+        @GetMapping("/plan/accounts")
+        public Mono<ResponseEntity<SellerPlanAccountSearchResponse>> searchPlanAccounts(
+                        @RequestParam String token,
+                        @RequestParam(required = false, defaultValue = "") String query,
+                        @RequestParam(defaultValue = "0") int page,
+                        @RequestParam(defaultValue = "20") int size,
+                        @RequestHeader(value = HeaderConstant.USER_ID_HEADER, defaultValue = "") String seller) {
+                return Mono.fromCallable(() -> yogaSellerService.searchPlanAccounts(token, query, page, size, seller))
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
         }

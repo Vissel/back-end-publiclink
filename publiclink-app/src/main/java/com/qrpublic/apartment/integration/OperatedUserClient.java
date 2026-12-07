@@ -8,6 +8,7 @@ import com.qrpublic.apartment.adapter.user.request.AccountListRequest;
 import com.qrpublic.apartment.adapter.user.request.AccountRemoveRequest;
 import com.qrpublic.apartment.adapter.user.request.AccountStatusRequest;
 import com.qrpublic.apartment.adapter.user.request.AccountUpdateRequest;
+import com.qrpublic.apartment.adapter.user.request.CreateAccountOnlyRequest;
 import com.qrpublic.apartment.adapter.user.request.GenerateAccountRequest;
 import com.qrpublic.apartment.adapter.user.request.OwnPasswordChangeRequest;
 import com.qrpublic.apartment.adapter.user.request.RoleChangeRequest;
@@ -18,6 +19,7 @@ import com.qrpublic.apartment.adapter.user.request.UserUserAuthRequest;
 import com.qrpublic.apartment.adapter.user.response.AccountDTO;
 import com.qrpublic.apartment.adapter.user.response.AccountPageResponse;
 import com.qrpublic.apartment.adapter.user.response.AccountRemoveResponse;
+import com.qrpublic.apartment.adapter.user.response.CreateAccountOnlyResponse;
 import com.qrpublic.apartment.adapter.user.response.UserRegisterResponse;
 import com.qrpublic.apartment.adapter.user.response.UserChangePasswordResponse;
 import com.qrpublic.apartment.adapter.user.response.UserPasswordStatusResponse;
@@ -210,6 +212,21 @@ public class OperatedUserClient {
                 .bodyValue(request)
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<Result<AccountRemoveResponse>>() {
+                });
+    }
+
+    /**
+     * Create-only provisioning for the yoga buyer-plan NEW branch. Server-to-
+     * server only (the manage namespace is gateway-denied). A taken username
+     * comes back as a 409 refusal inside the Result body, never as a reset of
+     * the existing account, which is what {@link #generateAccount} would do.
+     */
+    public Mono<Result<CreateAccountOnlyResponse>> createAccountOnly(CreateAccountOnlyRequest request) {
+        return webClient.post()
+                .uri("/manage/createAccountOnly")
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Result<CreateAccountOnlyResponse>>() {
                 });
     }
 

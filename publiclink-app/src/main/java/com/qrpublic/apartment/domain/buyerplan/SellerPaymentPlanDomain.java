@@ -1,6 +1,12 @@
 package com.qrpublic.apartment.domain.buyerplan;
 
+import com.qrpublic.apartment.adapter.template.Result;
+import com.qrpublic.apartment.adapter.user.request.AccountListRequest;
+import com.qrpublic.apartment.adapter.user.request.CreateAccountOnlyRequest;
 import com.qrpublic.apartment.adapter.user.request.GenerateAccountRequest;
+import com.qrpublic.apartment.adapter.user.response.AccountDTO;
+import com.qrpublic.apartment.adapter.user.response.AccountPageResponse;
+import com.qrpublic.apartment.adapter.user.response.CreateAccountOnlyResponse;
 import com.qrpublic.apartment.core.model.SellerPlanModel;
 import com.qrpublic.apartment.core.model.UserModel;
 import com.qrpublic.apartment.core.model.YogaEnvModel;
@@ -12,6 +18,9 @@ import com.qrpublic.apartment.integration.OperatedUserClient;
 import com.qrpublic.apartment.model.SellerDTO;
 import com.qrpublic.apartment.model.UserType;
 import com.qrpublic.apartment.service.AccountPasswordStatusService;
+import com.qrpublic.apartment.yoga.request.PlanAccountRequest;
+import com.qrpublic.apartment.yoga.response.SellerPlanAccountSearchResponse;
+import com.qrpublic.apartment.yoga.response.SellerPlanAccountView;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -34,6 +43,9 @@ import java.util.Optional;
 @Component
 public class SellerPaymentPlanDomain {
 
+    /** How many slug suffixes the NEW branch tries before giving up. */
+    private static final int CREATE_USERNAME_ATTEMPTS = 5;
+
     @Autowired
     private YogaEnvAccess yogaEnvAccess;
 
@@ -52,37 +64,96 @@ public class SellerPaymentPlanDomain {
     @Autowired
     private AccountPasswordStatusService accountPasswordStatusService;
 
+    @Autowired
+    private com.qrpublic.apartment.core.service.CorePasswordSetupTokenService corePasswordSetupTokenService;
+
     @Transactional
-    public SellerPlanModel createPlan(String token, String sellerUsername, String buyerName,
+    public SellerPlanModel createPlan(String token, String sellerUsername, PlanAccountRequest account,
             String buyerEmail, int totalDays, BigDecimal amountVnd, String quotaType) {
         YogaEnvModel env = yogaEnvAccess.resolveForSeller(token, sellerUsername);
-        if (buyerName == null || buyerName.isBlank()) {
-            throw new ApplicationException("Buyer name is required.", 400);
-        }
         if (totalDays <= 0) {
             throw new ApplicationException("The plan must cover at least one day.", 400);
         }
         if (amountVnd == null || amountVnd.signum() < 0) {
             throw new ApplicationException("A VND amount (days mapped to money) is required.", 400);
         }
+        if (account == null || (!account.isExisting() && !account.isNew())) {
+            throw new ApplicationException("Choose an existing account or confirm creating a new one.", 400);
+        }
+        return account.isExisting()
+                ? createPlanForExisting(env, sellerUsername, account, buyerEmail, totalDays, amountVnd, quotaType)
+                : createPlanForNew(env, sellerUsername, account, buyerEmail, totalDays, amountVnd, quotaType);
+    }
 
-        String buyerUsername = generateBuyerUsername(buyerName);
-        provisionBuyerAccount(buyerUsername, buyerName);
+    /**
+     * Bind a plan to an account the seller picked from the search. The identity
+     * is re-resolved server-side (never trusted from the body) and left exactly
+     * as it is: no credential reset, no role change, no rename, no setup link -
+     * even when the account is still awaiting its first password. Only the local
+     * business row is created if it does not already exist.
+     */
+    private SellerPlanModel createPlanForExisting(YogaEnvModel env, String sellerUsername,
+            PlanAccountRequest account, String buyerEmail, int totalDays, BigDecimal amountVnd, String quotaType) {
+        if (account.getUsername() == null || account.getUsername().isBlank()) {
+            throw new ApplicationException("Choose an existing account or confirm creating a new one.", 400);
+        }
+        AccountDTO identity = resolveExistingAccount(account.getUsername(), account.getUserId());
+        String username = identity.getUsername();
+        String fullName = identity.getFullName() != null && !identity.getFullName().isBlank()
+                ? identity.getFullName()
+                : username;
+        ensureLocalBusinessRow(username, fullName, identityRole(identity));
+
+        SellerPlanModel plan = coreSellerPaymentPlanService.createPlan(env.getEnvId(), sellerUsername,
+                fullName, username, blankToNull(buyerEmail), totalDays, amountVnd, quotaType);
+        // The chosen account keeps its own password; nothing was provisioned here.
+        plan.setPasswordSet(accountPasswordStatusService.isPasswordSet(username));
+        return plan;
+    }
+
+    /**
+     * Explicit NEW provisioning, reached only after the search came back empty
+     * and the seller confirmed it. The four groups are rechecked first: a match
+     * that appeared since confirmation is a 409 (the person exists, pick them),
+     * never a second account. Provisioning uses create-only, so a username that
+     * turned out to be taken cannot reset somebody else's account.
+     */
+    private SellerPlanModel createPlanForNew(YogaEnvModel env, String sellerUsername,
+            PlanAccountRequest account, String buyerEmail, int totalDays, BigDecimal amountVnd, String quotaType) {
+        String buyerName = account.getFullName() == null ? "" : account.getFullName().trim();
+        if (buyerName.isBlank()) {
+            throw new ApplicationException("Buyer name is required.", 400);
+        }
+        if (!searchAccounts(buyerName, 0, 1).getAccounts().isEmpty()) {
+            throw new ApplicationException(
+                    "An account now matches this name. Select it instead of creating a new one.", 409);
+        }
+
+        CreateAccountOnlyResponse created = provisionNewBuyerAccount(buyerName);
+        String buyerUsername = created.getUserName();
+
+        SellerDTO dto = new SellerDTO();
+        dto.setUsername(buyerUsername);
+        dto.setName(buyerName);
+        dto.setLink("");
+        dto.setUserType(UserType.BUYER);
+        coreUserService.createNewUser(dto);
 
         SellerPlanModel plan;
         try {
             plan = coreSellerPaymentPlanService.createPlan(env.getEnvId(), sellerUsername,
-                    buyerName.trim(), buyerUsername, blankToNull(buyerEmail), totalDays, amountVnd, quotaType);
+                    buyerName, buyerUsername, blankToNull(buyerEmail), totalDays, amountVnd, quotaType);
         } catch (RuntimeException e) {
-            // compensate the remote account when the local plan row cannot be
-            // written, mirroring the seller register flow's compensation
-            log.error("Plan creation failed for buyer [{}], local row not written: {}",
+            // The local plan row could not be written; the freshly created remote
+            // account is left for a retry (create-only makes a re-attempt safe),
+            // mirroring the register flow's compensation posture.
+            log.error("Plan creation failed for new buyer [{}], local row not written: {}",
                     buyerUsername, e.getMessage());
             throw e;
         }
 
         PasswordSetupDomain.IssuedLink link = passwordSetupDomain.issueAndNotify(
-                buyerUsername, buyerName.trim(), plan.getBuyerEmail(),
+                buyerUsername, buyerName, plan.getBuyerEmail(),
                 com.qrpublic.apartment.core.service.CorePasswordSetupTokenService.PURPOSE_SETUP,
                 sellerUsername, sellerUsername);
         plan.setSetupLink(link.getAbsoluteLink());
@@ -112,13 +183,23 @@ public class SellerPaymentPlanDomain {
     }
 
     /**
-     * Issue a fresh setup link (the old one stays single-use and dead).
+     * Issue a fresh setup link (the old one stays single-use and dead), but only
+     * for an account this seller actually provisioned and that has not chosen a
+     * password yet. Attaching an existing account grants no such authority, so
+     * resending here would otherwise become a password-takeover path.
      */
     @Transactional
     public SellerPlanModel resendLink(String token, String sellerUsername, String sellerPlanCode) {
         YogaEnvModel env = yogaEnvAccess.resolveForSeller(token, sellerUsername);
         SellerPlanModel plan = coreSellerPaymentPlanService.findByCode(sellerPlanCode);
         assertPlanInEnv(plan, env.getEnvId());
+
+        if (accountPasswordStatusService.isPasswordSet(plan.getBuyerUsername())) {
+            throw new ApplicationException("This buyer already has a password.", 409);
+        }
+        if (!corePasswordSetupTokenService.wasSetupLinkIssued(plan.getBuyerUsername(), sellerUsername)) {
+            throw new ApplicationException("This account was not created by you, so no link can be resent.", 403);
+        }
 
         PasswordSetupDomain.IssuedLink link = passwordSetupDomain.issueAndNotify(
                 plan.getBuyerUsername(), plan.getBuyerName(), plan.getBuyerEmail(),
@@ -195,68 +276,205 @@ public class SellerPaymentPlanDomain {
                 .orElse(null);
     }
 
-    private void provisionBuyerAccount(String buyerUsername, String buyerName) {
-        Optional<com.qrpublic.apartment.entity.User> local = coreUserService.findUserEntityByUsername(buyerUsername);
-        if (local.isPresent()) {
-            // returning buyer: keep the local row, just re-arm the account
-            GenerateAccountRequest request = new GenerateAccountRequest();
-            request.setUserName(buyerUsername);
-            request.setFullName(buyerName.trim());
-            request.setRole(UserType.BUYER.name());
-            callGenerateAccount(request);
-            return;
-        }
-
-        GenerateAccountRequest request = new GenerateAccountRequest();
-        request.setUserName(buyerUsername);
-        request.setFullName(buyerName.trim());
-        request.setRole(UserType.BUYER.name());
-        callGenerateAccount(request);
-
-        SellerDTO dto = new SellerDTO();
-        dto.setUsername(buyerUsername);
-        dto.setName(buyerName.trim());
-        dto.setLink("");
-        dto.setUserType(UserType.BUYER);
-        coreUserService.createNewUser(dto);
-        log.info("Provisioned buyer account [{}] for plan owner flow", buyerUsername);
+    /**
+     * Picker entry point: verify the seller owns the page, then search. The
+     * identity is never taken from the request body.
+     */
+    @Transactional(readOnly = true)
+    public SellerPlanAccountSearchResponse searchAccounts(String token, String sellerUsername, String query,
+            int page, int size) {
+        yogaEnvAccess.resolveForSeller(token, sellerUsername);
+        return searchAccounts(query, page, size);
     }
 
-    private void callGenerateAccount(GenerateAccountRequest request) {
+    /**
+     * Four groups tried in priority order, stopping at the first whose total is
+     * positive: BUYER full name, BUYER username, SELLER full name, SELLER
+     * username. Matching is a literal, case-insensitive contains over the
+     * authoritative identity service (never only the local business table), and
+     * inactive accounts are included so a match is never mistaken for absence.
+     * An upstream failure is an error, not an empty result.
+     */
+    private SellerPlanAccountSearchResponse searchAccounts(String query, int page, int size) {
+        String trimmed = query == null ? "" : query.trim();
+        SellerPlanAccountSearchResponse response = new SellerPlanAccountSearchResponse();
+        response.setPage(page);
+        response.setSize(size);
+        if (trimmed.isEmpty()) {
+            response.setAccounts(List.of());
+            response.setTotal(0);
+            response.setMatchGroup(SellerPlanAccountSearchResponse.GROUP_NONE);
+            return response;
+        }
+        Group[] groups = {
+                new Group(SellerPlanAccountSearchResponse.GROUP_BUYER_NAME, UserType.BUYER.name(), true),
+                new Group(SellerPlanAccountSearchResponse.GROUP_BUYER_USERNAME, UserType.BUYER.name(), false),
+                new Group(SellerPlanAccountSearchResponse.GROUP_SELLER_NAME, UserType.SELLER.name(), true),
+                new Group(SellerPlanAccountSearchResponse.GROUP_SELLER_USERNAME, UserType.SELLER.name(), false),
+        };
+        for (Group group : groups) {
+            AccountListRequest request = new AccountListRequest();
+            request.setRole(group.role());
+            if (group.byName()) {
+                request.setName(trimmed);
+            } else {
+                request.setUsername(trimmed);
+            }
+            request.setLiteralSearch(true);
+            request.setActive(null);
+            request.setPage(page);
+            request.setSize(size);
+            AccountPageResponse data = callList(request);
+            if (data != null && data.getTotal() > 0) {
+                response.setMatchGroup(group.key());
+                response.setTotal(data.getTotal());
+                response.setAccounts(data.getListAccount() == null ? List.of()
+                        : data.getListAccount().stream().map(this::toView).toList());
+                return response;
+            }
+        }
+        response.setAccounts(List.of());
+        response.setTotal(0);
+        response.setMatchGroup(SellerPlanAccountSearchResponse.GROUP_NONE);
+        return response;
+    }
+
+    private record Group(String key, String role, boolean byName) {
+    }
+
+    /**
+     * Re-resolve a picked account by exact username through the internal list
+     * API, so a stale or forged selection cannot bind a plan to the wrong
+     * person. Requires exactly one identity, matching id, active, and a
+     * BUYER/SELLER role.
+     */
+    private AccountDTO resolveExistingAccount(String username, String expectedUserId) {
+        AccountListRequest request = new AccountListRequest();
+        request.setUsernames(List.of(username.trim()));
+        request.setActive(null);
+        request.setPage(0);
+        request.setSize(2);
+        AccountPageResponse data = callList(request);
+        List<AccountDTO> rows = data == null || data.getListAccount() == null
+                ? List.of()
+                : data.getListAccount();
+        if (data == null || data.getTotal() != 1 || rows.size() != 1) {
+            throw new ApplicationException("That account is no longer available. Please search again.", 409);
+        }
+        AccountDTO identity = rows.get(0);
+        if (expectedUserId != null && !expectedUserId.isBlank()
+                && !expectedUserId.equals(identity.getUserId())) {
+            throw new ApplicationException("That account is no longer available. Please search again.", 409);
+        }
+        if (!Boolean.TRUE.equals(identity.getActive())) {
+            throw new ApplicationException("That account is deactivated and cannot be given a plan.", 409);
+        }
+        return identity;
+    }
+
+    private AccountPageResponse callList(AccountListRequest request) {
         try {
-            var result = operatedUserClient.generateAccount(request)
+            Result<AccountPageResponse> result = operatedUserClient.listAccounts(request)
                     .block(java.time.Duration.ofSeconds(10));
             if (result == null || !result.isSuccess()) {
-                throw new ApplicationException("Account service refused to create the buyer account.", 502);
+                throw new ApplicationException("Could not reach the account service.", 502);
             }
+            return result.getData();
         } catch (ApplicationException e) {
             throw e;
         } catch (Exception e) {
-            log.error("Account service unreachable while provisioning [{}]: {}",
-                    request.getUserName(), e.getMessage());
+            log.error("Account search failed: {}", e.getMessage());
             throw new ApplicationException("Could not reach the account service.", 502);
         }
     }
 
+    private SellerPlanAccountView toView(AccountDTO dto) {
+        SellerPlanAccountView view = new SellerPlanAccountView();
+        view.setUserId(dto.getUserId());
+        view.setUsername(dto.getUsername());
+        view.setFullName(dto.getFullName());
+        view.setRoles(dto.getRoles());
+        view.setActive(Boolean.TRUE.equals(dto.getActive()));
+        return view;
+    }
+
+    /** The business type to give a local row: SELLER if the identity holds it, else BUYER. */
+    private String identityRole(AccountDTO identity) {
+        List<String> roles = identity.getRoles();
+        if (roles != null && roles.stream().anyMatch(UserType.SELLER.name()::equalsIgnoreCase)) {
+            return UserType.SELLER.name();
+        }
+        return UserType.BUYER.name();
+    }
+
     /**
-     * Slug from the buyer name (diacritics stripped, lowercase, max 20 chars),
-     * suffixed with a counter until the username is free in publiclink-db.
+     * Ensure the local business row exists for a verified identity without
+     * touching it when it already does. The username is the identity and is
+     * matched against the username column, never the display name.
      */
-    private String generateBuyerUsername(String buyerName) {
+    private void ensureLocalBusinessRow(String username, String fullName, String role) {
+        if (coreUserService.findUserEntityByUsername(username).isPresent()) {
+            return;
+        }
+        SellerDTO dto = new SellerDTO();
+        dto.setUsername(username);
+        dto.setName(fullName);
+        dto.setLink("");
+        dto.setUserType(UserType.SELLER.name().equalsIgnoreCase(role) ? UserType.SELLER : UserType.BUYER);
+        coreUserService.createNewUser(dto);
+        log.info("Created local business row [{}] type [{}] for existing-account plan", username, dto.getUserType());
+    }
+
+    /**
+     * Create-only provisioning for the NEW branch. A candidate slug is derived
+     * from the name; a local collision skips ahead, and an identity collision
+     * (409 from create-only, never a reset) retries with the next suffix, up to
+     * a bounded number of attempts. Any other refusal is surfaced.
+     */
+    private CreateAccountOnlyResponse provisionNewBuyerAccount(String buyerName) {
         String base = slugify(buyerName);
         if (base.isBlank()) {
             base = "buyer";
         }
-        for (int attempt = 0; attempt < 1000; attempt++) {
+        for (int attempt = 0; attempt < CREATE_USERNAME_ATTEMPTS; attempt++) {
             String candidate = attempt == 0 ? base : base + (attempt + 1);
             if (candidate.length() > 50) {
                 candidate = candidate.substring(0, 50);
             }
-            if (coreUserService.findUserEntityByUsername(candidate).isEmpty()) {
-                return candidate;
+            if (coreUserService.findUserEntityByUsername(candidate).isPresent()) {
+                continue;
             }
+            CreateAccountOnlyRequest request = new CreateAccountOnlyRequest();
+            request.setUserName(candidate);
+            request.setFullName(buyerName);
+            request.setRole(UserType.BUYER.name());
+            Result<CreateAccountOnlyResponse> result;
+            try {
+                result = operatedUserClient.createAccountOnly(request)
+                        .block(java.time.Duration.ofSeconds(10));
+            } catch (Exception e) {
+                log.error("Account service unreachable while creating buyer [{}]: {}", candidate, e.getMessage());
+                throw new ApplicationException("Could not reach the account service.", 502);
+            }
+            if (result == null) {
+                throw new ApplicationException("Could not reach the account service.", 502);
+            }
+            if (result.isSuccess() && result.getData() != null) {
+                log.info("Provisioned new buyer account [{}] via create-only", result.getData().getUserName());
+                return result.getData();
+            }
+            if (result.getErrorCode() == 409) {
+                // Username taken in the identity store since the search; try the
+                // next suffix rather than resetting whoever holds it.
+                continue;
+            }
+            throw new ApplicationException(
+                    result.getErrorMessage() == null ? "Account service refused to create the buyer account."
+                            : result.getErrorMessage(),
+                    result.getErrorCode() > 0 ? result.getErrorCode() : 502);
         }
-        throw new ApplicationException("Could not derive a username for this buyer. Type one manually.", 500);
+        throw new ApplicationException("Could not derive a free username for this buyer. Please pick an existing account.",
+                409);
     }
 
     static String slugify(String value) {

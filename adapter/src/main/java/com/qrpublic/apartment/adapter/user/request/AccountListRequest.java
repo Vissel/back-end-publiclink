@@ -35,4 +35,15 @@ public class AccountListRequest {
 
     /** Restrict to these exact usernames; blank or empty means no restriction. */
     private List<String> usernames;
+
+    /**
+     * When true, {@code username} and {@code name} are matched as literal
+     * substrings: the SQL LIKE wildcards {@code %} and {@code _} (and the
+     * escape character itself) typed by the caller are escaped away rather than
+     * treated as pattern operators. The admin user-management screen leaves this
+     * false so its operators keep their wildcard search; the buyer-plan picker
+     * sets it true so a name containing those characters cannot widen or break
+     * the match.
+     */
+    private boolean literalSearch;
 }

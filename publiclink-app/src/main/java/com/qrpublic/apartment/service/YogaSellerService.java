@@ -14,6 +14,7 @@ import com.qrpublic.apartment.template.model.Result;
 import com.qrpublic.apartment.template.service.ProcessCallback;
 import com.qrpublic.apartment.template.service.PublicLinkServiceTemplate;
 import com.qrpublic.apartment.yoga.request.SellerPlanUpsertRequest;
+import com.qrpublic.apartment.yoga.response.SellerPlanAccountSearchResponse;
 import com.qrpublic.apartment.yoga.request.YogaBookingPaymentRequest;
 import com.qrpublic.apartment.yoga.request.YogaBookingToggleRequest;
 import com.qrpublic.apartment.yoga.request.YogaClassCopyRequest;
@@ -195,18 +196,49 @@ public class YogaSellerService {
                     public void preProcess(SellerPlanUpsertRequest req) {
                         Assert.hasText(req.getToken(), "Link token is required.");
                         Assert.hasText(sellerUsername, "Seller identity is required.");
-                        Assert.hasText(req.getBuyerName(), "Buyer name is required.");
                     }
 
                     @Override
                     public YogaResultResponse<SellerPlanModel> process() {
                         SellerPlanModel plan = sellerPaymentPlanDomain.createPlan(request.getToken(),
-                                sellerUsername, request.getBuyerName(), request.getBuyerEmail(),
+                                sellerUsername, request.getAccount(), request.getBuyerEmail(),
                                 request.getTotalDays() == null ? 0 : request.getTotalDays(),
                                 request.getAmountVnd(), request.getQuotaType());
                         return YogaResultResponse.of(plan);
                     }
                 });
+    }
+
+    /**
+     * Buyer-plan account picker: four-group, first-nonempty search over the
+     * authoritative identity service. Ownership of the page is asserted inside
+     * the domain before any identity lookup.
+     */
+    public Result<SellerPlanAccountSearchResponse> searchPlanAccounts(String token, String query,
+            int page, int size, String sellerUsername) {
+        return publicLinkServiceTemplate.execute(new ProcessCallback<Void, SellerPlanAccountSearchResponse>() {
+            @Override
+            public Void getRequest() {
+                return null;
+            }
+
+            @Override
+            public void preProcess(Void req) {
+                Assert.hasText(token, "Link token is required.");
+                Assert.hasText(sellerUsername, "Seller identity is required.");
+            }
+
+            @Override
+            public SellerPlanAccountSearchResponse process() {
+                int safePage = Math.max(0, page);
+                int safeSize = size <= 0 ? 20 : Math.min(size, 50);
+                String safeQuery = query == null ? "" : query.trim();
+                if (safeQuery.length() > 100) {
+                    safeQuery = safeQuery.substring(0, 100);
+                }
+                return sellerPaymentPlanDomain.searchAccounts(token, sellerUsername, safeQuery, safePage, safeSize);
+            }
+        });
     }
 
     public Result<YogaResultResponse<SellerPlanModel>> updatePlan(SellerPlanUpsertRequest request,

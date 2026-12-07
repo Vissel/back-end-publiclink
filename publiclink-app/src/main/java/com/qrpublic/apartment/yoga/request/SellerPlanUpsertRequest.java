@@ -15,4 +15,9 @@ public class SellerPlanUpsertRequest {
     private String quotaType;
     private java.math.BigDecimal amountVnd;
     private String state;
+    /**
+     * Explicit creation target. Required on create (null/blank mode is a 400);
+     * ignored on update, where the plan's buyer identity is already fixed.
+     */
+    private PlanAccountRequest account;
 }

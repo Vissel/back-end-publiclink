@@ -17,6 +17,14 @@ public class UserEntity {
     @Id
     private String userId;
 
+    /**
+     * Login identity, unique across accounts. The yoga buyer-plan NEW branch
+     * relies on this constraint to make create-only provisioning atomic: two
+     * concurrent attempts at the same brand-new username cannot both insert.
+     * Adding it to a populated table with existing duplicates fails at startup -
+     * the deliberate rollout gate, not a bug to paper over.
+     */
+    @Column(unique = true)
     private String username;
     private String password;
     private String fullName;

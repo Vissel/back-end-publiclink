@@ -5,11 +5,15 @@ import com.qrpublic.apartment.adapter.user.request.AccountListRequest;
 import com.qrpublic.apartment.adapter.user.request.AccountRemoveRequest;
 import com.qrpublic.apartment.adapter.user.request.AccountStatusRequest;
 import com.qrpublic.apartment.adapter.user.request.AccountUpdateRequest;
+import com.qrpublic.apartment.adapter.user.request.CreateAccountOnlyRequest;
 import com.qrpublic.apartment.adapter.user.request.RoleChangeRequest;
 import com.qrpublic.apartment.adapter.user.response.AccountDTO;
 import com.qrpublic.apartment.adapter.user.response.AccountPageResponse;
 import com.qrpublic.apartment.adapter.user.response.AccountRemoveResponse;
+import com.qrpublic.apartment.adapter.user.response.CreateAccountOnlyResponse;
 import com.qrpublic.apartment.user.service.AccountManageService;
+import com.qrpublic.apartment.user.service.UserService;
+import com.qrpublic.apartment.user.service.response.UserCreateResponse;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +52,38 @@ public class UserManageController {
 
     @Autowired
     private AccountManageService accountManageService;
+
+    @Autowired
+    private UserService userService;
+
+    /**
+     * Create-only provisioning for the yoga buyer-plan NEW branch. Reached only
+     * server-to-server (this whole namespace is gateway-denied), it refuses a
+     * taken username rather than resetting it, so a seller explicitly creating a
+     * new buyer can never overwrite an existing identity. The generated password
+     * is not returned; the caller delivers the setup link.
+     */
+    @PostMapping("/createAccountOnly")
+    public Mono<ResponseEntity<Result<CreateAccountOnlyResponse>>> createAccountOnly(
+            @Valid @RequestBody CreateAccountOnlyRequest request) {
+        return userService.createAccountOnly(request.getUserName(), request.getFullName(), request.getRole())
+                .map(result -> {
+                    if (result.isSuccess()) {
+                        return ok(Result.success(toCreateAccountOnlyResponse(result.getData())));
+                    }
+                    return ok(Result.<CreateAccountOnlyResponse>error(result.getErrorCode(),
+                            result.getErrorMessage()));
+                });
+    }
+
+    private CreateAccountOnlyResponse toCreateAccountOnlyResponse(UserCreateResponse data) {
+        CreateAccountOnlyResponse response = new CreateAccountOnlyResponse();
+        response.setUserId(data.getUserId());
+        response.setUserName(data.getUserName());
+        response.setFullName(data.getFullName());
+        response.setRole(data.getRole());
+        return response;
+    }
 
     @PostMapping("/list")
     public Mono<ResponseEntity<Result<AccountPageResponse>>> list(@RequestBody AccountListRequest request) {

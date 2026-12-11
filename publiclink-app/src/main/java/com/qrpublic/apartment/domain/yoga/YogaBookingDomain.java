@@ -215,7 +215,7 @@ public class YogaBookingDomain {
 
         if (callerIsSeller) {
             if (planBuyerUsername != null && !planBuyerUsername.isBlank()) {
-                SellerPlanModel plan = requireActivePlan(env.getEnvId(), planBuyerUsername);
+                SellerPlanModel plan = requireActivePlan(env.getEnvId(), planBuyerUsername, date);
                 resolvedName = plan.getBuyerName();
                 buyerUsername = plan.getBuyerUsername();
                 mode = MODE_PLAN;
@@ -224,10 +224,22 @@ public class YogaBookingDomain {
                 mode = MODE_PAYG;
             }
         } else {
-            SellerPlanModel plan = callerUsername == null || callerUsername.isBlank()
+            boolean anonymous = callerUsername == null || callerUsername.isBlank();
+            SellerPlanModel plan = anonymous
                     ? null
-                    : coreSellerPaymentPlanService.findByEnvAndBuyer(env.getEnvId(), callerUsername);
-            if (plan != null && !MODE_PAYG.equals(mode)) {
+                    : coreSellerPaymentPlanService.findPlanForDate(env.getEnvId(), callerUsername, date);
+            if (anonymous && MODE_PLAN.equals(mode)) {
+                throw new ApplicationException("Sign in to book with your package.", 401);
+            }
+            // Package payment takes precedence over a stale PAYG selection. An
+            // unusable package must fail validation, never create another charge.
+            boolean ownsPackage = !anonymous && plan == null
+                    && !coreSellerPaymentPlanService
+                            .findPlansByEnvAndBuyer(env.getEnvId(), callerUsername).isEmpty();
+            if (plan != null || ownsPackage || MODE_PLAN.equals(mode)) {
+                if (plan == null) {
+                    plan = requireActivePlan(env.getEnvId(), callerUsername, date);
+                }
                 // plan buyer booking themselves: password must be completed
                 if (!accountPasswordStatusService.isPasswordSet(callerUsername)) {
                     throw new ApplicationException(
@@ -238,7 +250,7 @@ public class YogaBookingDomain {
                 resolvedName = plan.getBuyerName();
                 mode = MODE_PLAN;
             } else {
-                // anonymous walk-in, or a plan buyer explicitly paying per visit.
+                // Only visitors without a package use pay-as-you-go.
                 // Always bind the authenticated caller as the booking owner,
                 // regardless of whether a display name was supplied. Only a
                 // truly anonymous visitor (no caller username) falls back to
@@ -262,7 +274,7 @@ public class YogaBookingDomain {
             // still track whether this is a distinct date for information.
             boolean newDay = coreYogaBookingService.countPlanBookingsOnDate(buyerUsername, date) == 0;
             sellerPlanId = coreSellerPaymentPlanService.consumeQuota(
-                    requireActivePlan(env.getEnvId(), buyerUsername).getSellerPlanCode(), newDay, date);
+                    requireActivePlan(env.getEnvId(), buyerUsername, date).getSellerPlanCode(), newDay, date);
         }
 
         YogaBookingModel booking = coreYogaBookingService.book(classCode, date, buyerUsername,
@@ -405,9 +417,21 @@ public class YogaBookingDomain {
                 .toList();
     }
 
-    private SellerPlanModel requireActivePlan(String envId, String buyerUsername) {
-        SellerPlanModel plan = coreSellerPaymentPlanService.findByEnvAndBuyer(envId, buyerUsername);
+    /**
+     * The plan that pays for a class on {@code date}. A buyer may hold several
+     * plans on one page, so the lookup is date-aware: only a window that covers
+     * the class can be used, and a buyer whose plans all miss that date is told
+     * so instead of being told they have no plan at all.
+     */
+    private SellerPlanModel requireActivePlan(String envId, String buyerUsername, LocalDate date) {
+        SellerPlanModel plan = coreSellerPaymentPlanService.findPlanForDate(envId, buyerUsername, date);
         if (plan == null) {
+            boolean ownsAnyPlan = !coreSellerPaymentPlanService
+                    .findPlansByEnvAndBuyer(envId, buyerUsername).isEmpty();
+            if (ownsAnyPlan) {
+                throw new ApplicationException(
+                        "None of this buyer's plans covers this class date.", 403);
+            }
             throw new ApplicationException("This buyer has no payment plan on this page.", 404);
         }
         if (!"ACTIVE".equals(plan.getState())) {

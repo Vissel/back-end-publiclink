@@ -98,14 +98,14 @@ class CorePaymentPlanStartWindowTest {
         when(paymentPlanUserRepository.save(any(PaymentPlanUser.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        PlanUserModel order = service.createAssignment("seller-1", "p-10", "2026-12-05T09:30");
+        PlanUserModel order = service.createAssignment("seller-1", "p-10", "2027-12-05T09:30");
 
         assertThat(order.getPlanState()).isEqualTo("CREATE");
-        assertThat(order.getRequestedStartAt()).startsWith("2026-12-05 09:30");
+        assertThat(order.getRequestedStartAt()).startsWith("2027-12-05 09:30");
         // Projected, so the payment page and the admin queue show the window the
         // seller asked for instead of the day the order happened to be created.
-        assertThat(order.getActiveDate()).startsWith("2026-12-05 09:30");
-        assertThat(order.getEndedDate()).startsWith("2026-12-08 09:30");
+        assertThat(order.getActiveDate()).startsWith("2027-12-05 09:30");
+        assertThat(order.getEndedDate()).startsWith("2027-12-08 09:30");
     }
 
     /**
@@ -154,7 +154,7 @@ class CorePaymentPlanStartWindowTest {
     @Test
     void futureChosenStartWinsWhenNoStartIsGiven() {
         PaymentPlanUser assignment = assigning(plan("p-10", 10000, 3),
-                Timestamp.valueOf("2026-12-05 09:30:00"));
+                Timestamp.valueOf("2027-12-05 09:30:00"));
         when(paymentPlanUserRepository.findByPlanUserCode("pu-1")).thenReturn(Optional.of(assignment));
         clockIsToday();
         when(paymentPlanUserRepository.save(any(PaymentPlanUser.class)))
@@ -162,7 +162,7 @@ class CorePaymentPlanStartWindowTest {
 
         PlanUserModel activated = service.activate("pu-1", null);
 
-        assertThat(activated.getActiveDate()).startsWith("2026-12-05 09:30");
+        assertThat(activated.getActiveDate()).startsWith("2027-12-05 09:30");
     }
 
     /**
@@ -224,13 +224,13 @@ class CorePaymentPlanStartWindowTest {
         when(paymentPlanUserRepository.save(any(PaymentPlanUser.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        PlanUserModel updated = service.changeStartWindow("pu-1", "2026-12-05T09:30");
+        PlanUserModel updated = service.changeStartWindow("pu-1", "2027-12-05T09:30");
 
         assertThat(updated.getPlanState()).isEqualTo("CREATE");
-        assertThat(updated.getRequestedStartAt()).startsWith("2026-12-05 09:30");
+        assertThat(updated.getRequestedStartAt()).startsWith("2027-12-05 09:30");
         // Projected, so the payment page and the queue read the new dates.
-        assertThat(updated.getActiveDate()).startsWith("2026-12-05 09:30");
-        assertThat(updated.getEndedDate()).startsWith("2026-12-08 09:30");
+        assertThat(updated.getActiveDate()).startsWith("2027-12-05 09:30");
+        assertThat(updated.getEndedDate()).startsWith("2027-12-08 09:30");
     }
 
     /**

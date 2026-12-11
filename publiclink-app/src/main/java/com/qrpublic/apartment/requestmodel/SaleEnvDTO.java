@@ -43,6 +43,13 @@ public class SaleEnvDTO {
 
     private String productName;
     private String productDescription;
+    /**
+     * Domain type of the first product (YOGA_BOOKING / BADMINTON_COURT /
+     * STANDARD). Used by the seller's Manage page to title an environment by
+     * the kind of business it sells; there is no type column on the
+     * environment itself.
+     */
+    private String productType;
     /** ID of the first product, whose title the seller/admin lists display. */
     private Long productId;
     private String publicLink;

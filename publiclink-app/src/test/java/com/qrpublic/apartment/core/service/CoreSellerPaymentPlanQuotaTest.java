@@ -14,6 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -77,7 +78,7 @@ class CoreSellerPaymentPlanQuotaTest {
                 todayIs(TODAY);
                 when(saleEnvironmentRepository.findById("env-1")).thenReturn(Optional.of(env));
                 when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
-                                .thenReturn(Optional.empty());
+                                .thenReturn(List.of());
                 when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
                                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -96,7 +97,7 @@ class CoreSellerPaymentPlanQuotaTest {
                 SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(2));
                 todayIs(TODAY);
                 when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
-                                .thenReturn(Optional.of(plan));
+                                .thenReturn(List.of(plan));
 
                 SellerPlanModel result = service.findByEnvAndBuyer("env-1", "buyer");
 
@@ -111,7 +112,7 @@ class CoreSellerPaymentPlanQuotaTest {
                 SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(6));
                 todayIs(TODAY);
                 when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
-                                .thenReturn(Optional.of(plan));
+                                .thenReturn(List.of(plan));
 
                 SellerPlanModel result = service.findByEnvAndBuyer("env-1", "buyer");
 
@@ -121,17 +122,117 @@ class CoreSellerPaymentPlanQuotaTest {
         }
 
         @Test
-        void theDayAfterTheInclusiveEndDateIsExpired() {
+        void theDayAfterTheInclusiveEndDateIsExpiredAndReportedInactive() {
                 SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(7));
                 todayIs(TODAY);
                 when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
-                                .thenReturn(Optional.of(plan));
+                                .thenReturn(List.of(plan));
 
-                SellerPlanModel result = service.findByEnvAndBuyer("env-1", "buyer");
+                SellerPlanModel result = service.findPlansByEnvAndBuyer("env-1", "buyer").get(0);
 
                 assertThat(result.getUsedDays()).isEqualTo(7);
                 assertThat(result.getRemainingDays()).isZero();
                 assertThat(result.isExpired()).isTrue();
+                // the read surface must not keep calling an elapsed window ACTIVE
+                assertThat(result.getState()).isEqualTo("INACTIVE");
+        }
+
+        @Test
+        void anElapsedWindowIsNoLongerThePlanForToday() {
+                SellerPaymentPlan plan = daysPlan(7, TODAY.minusDays(7));
+                todayIs(TODAY);
+                when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                                .thenReturn(List.of(plan));
+
+                assertThat(service.findByEnvAndBuyer("env-1", "buyer")).isNull();
+        }
+
+        @Test
+        void aNewDaysPlanContinuesAfterTheLatestStillValidPlan() {
+                SaleEnvironment env = new SaleEnvironment();
+                env.setEnvId("env-1");
+                todayIs(TODAY);
+                when(saleEnvironmentRepository.findById("env-1")).thenReturn(Optional.of(env));
+                // still running: TODAY-2 .. TODAY+4
+                when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                                .thenReturn(List.of(daysPlan(7, TODAY.minusDays(2))));
+                when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+
+                SellerPlanModel result = service.createPlan("env-1", "seller", "Buyer", "buyer", null,
+                                7, new BigDecimal("15000"), SellerPaymentPlan.QUOTA_DAYS);
+
+                // no overlap: the day after the running package ends
+                assertThat(result.getValidFrom()).isEqualTo(TODAY.plusDays(5).toString());
+                assertThat(result.getValidUntil()).isEqualTo(TODAY.plusDays(11).toString());
+        }
+
+        @Test
+        void theLatestEndDateWinsWhenSeveralPlansAreStillValid() {
+                SaleEnvironment env = new SaleEnvironment();
+                env.setEnvId("env-1");
+                todayIs(TODAY);
+                when(saleEnvironmentRepository.findById("env-1")).thenReturn(Optional.of(env));
+                when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                                .thenReturn(List.of(daysPlan(7, TODAY.minusDays(2)), daysPlan(7, TODAY.plusDays(3))));
+                when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+
+                SellerPlanModel result = service.createPlan("env-1", "seller", "Buyer", "buyer", null,
+                                7, new BigDecimal("15000"), SellerPaymentPlan.QUOTA_DAYS);
+
+                // second plan runs TODAY+3 .. TODAY+9, so the new one starts TODAY+10
+                assertThat(result.getValidFrom()).isEqualTo(TODAY.plusDays(10).toString());
+        }
+
+        @Test
+        void anExpiredHistoryStartsTheNewWindowToday() {
+                SaleEnvironment env = new SaleEnvironment();
+                env.setEnvId("env-1");
+                todayIs(TODAY);
+                when(saleEnvironmentRepository.findById("env-1")).thenReturn(Optional.of(env));
+                // ended TODAY-4, so nothing is left to continue
+                when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                                .thenReturn(List.of(daysPlan(7, TODAY.minusDays(10))));
+                when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+
+                SellerPlanModel result = service.createPlan("env-1", "seller", "Buyer", "buyer", null,
+                                7, new BigDecimal("15000"), SellerPaymentPlan.QUOTA_DAYS);
+
+                assertThat(result.getValidFrom()).isEqualTo(TODAY.toString());
+                assertThat(result.getValidUntil()).isEqualTo(TODAY.plusDays(6).toString());
+        }
+
+        @Test
+        void aNewBookingsPlanIsNeverShiftedAndKeepsNoWindow() {
+                SaleEnvironment env = new SaleEnvironment();
+                env.setEnvId("env-1");
+                todayIs(TODAY);
+                when(saleEnvironmentRepository.findById("env-1")).thenReturn(Optional.of(env));
+                when(sellerPaymentPlanRepository.save(any(SellerPaymentPlan.class)))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+
+                SellerPlanModel result = service.createPlan("env-1", "seller", "Buyer", "buyer", null,
+                                7, new BigDecimal("15000"), SellerPaymentPlan.QUOTA_BOOKINGS);
+
+                assertThat(result.getValidFrom()).isNull();
+                assertThat(result.getValidUntil()).isNull();
+                assertThat(result.isExpired()).isFalse();
+        }
+
+        @Test
+        void thePlanWhoseWindowCoversTheDateIsChosen() {
+                SellerPaymentPlan expired = daysPlan(7, TODAY.minusDays(10));
+                SellerPaymentPlan running = daysPlan(7, TODAY.minusDays(2));
+                todayIs(TODAY);
+                when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
+                                .thenReturn(List.of(expired, running));
+
+                assertThat(service.findPlanForDate("env-1", "buyer", TODAY).getValidFrom())
+                                .isEqualTo(TODAY.minusDays(2).toString());
+                // no window reaches that far ahead
+                assertThat(service.findPlanForDate("env-1", "buyer", TODAY.plusDays(30))).isNull();
         }
 
         @Test
@@ -228,10 +329,11 @@ class CoreSellerPaymentPlanQuotaTest {
                 SellerPaymentPlan bookings = plan(SellerPaymentPlan.QUOTA_BOOKINGS, 7, 2, 5, null, null);
                 todayIs(TODAY);
                 when(sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername("env-1", "buyer"))
-                                .thenReturn(Optional.of(days), Optional.of(bookings));
+                                .thenReturn(List.of(days, bookings));
 
-                SellerPlanModel daysModel = service.findByEnvAndBuyer("env-1", "buyer");
-                SellerPlanModel bookingsModel = service.findByEnvAndBuyer("env-1", "buyer");
+                List<SellerPlanModel> models = service.findPlansByEnvAndBuyer("env-1", "buyer");
+                SellerPlanModel daysModel = models.get(0);
+                SellerPlanModel bookingsModel = models.get(1);
 
                 assertThat(daysModel.getRemainingDays()).isEqualTo(5);
                 assertThat(bookingsModel.getRemainingDays()).isEqualTo(2);

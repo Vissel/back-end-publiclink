@@ -161,6 +161,11 @@
     <changeSet id="051" author="thach">
         <sqlFile path="db/changelog/changeset-051-add-payment-plan-hidden.sql"/>
     </changeSet>
+    <!-- A buyer may hold several plans on one yoga page: drops the
+         (env_id, buyer_username) uniqueness from changeset 027. -->
+    <changeSet id="052" author="thach">
+        <sqlFile path="db/changelog/changeset-052-allow-multiple-plans-per-buyer.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

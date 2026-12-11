@@ -335,9 +335,9 @@ public class YogaService {
     private YogaBookResponse buildBookResponse(String token, YogaBookingModel booking, String callerUsername) {
         YogaBookResponse response = new YogaBookResponse();
         response.setBooking(booking);
-        boolean payg = YogaBookingDomain.MODE_PAYG.equals(booking.getPaymentMode());
-        response.setRequiresConfirmation(payg);
-        if (!payg) {
+        boolean needsPayment = YogaBookingDomain.MODE_PAYG.equals(booking.getPaymentMode()) && !booking.isPaid();
+        response.setRequiresConfirmation(needsPayment);
+        if (!needsPayment) {
             return response;
         }
         if (callerUsername == null || callerUsername.isBlank()) {

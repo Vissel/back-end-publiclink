@@ -77,6 +77,11 @@ public class SaleEnvConvertor {
                                 .sellerName(req != null ? req.getSellerName() : null)
                                 .productName(productName)
                                 .productDescription(productDescription)
+                                // Same first-product convention CoreYogaEnvironmentService
+                                // uses: an environment has no type column of its own.
+                                .productType(products != null && !products.isEmpty()
+                                                ? products.getFirst().getProductType()
+                                                : null)
                                 .productId(products != null && !products.isEmpty()
                                                 ? products.getFirst().getProductId()
                                                 : null)

@@ -78,6 +78,32 @@ public class JwtService {
         return extractClaims(token).get(key);
     }
 
+    /**
+     * Claims of a signature-valid token whose only problem is that it has
+     * expired. {@link #extractClaims} throws {@link ExpiredJwtException} in that
+     * case, which escapes as a 500 on read paths that deliberately tolerate an
+     * expired link (a seller reviewing a past environment) - the guard
+     * {@code isTokenValidButMayExpired} accepts the token, then the strict parse
+     * blows up one line later. The exception still carries the verified claims,
+     * so read them from it. A tampered or unsigned token still fails loudly.
+     */
+    public Claims extractClaimsAllowExpired(String token) {
+        try {
+            return extractClaims(token);
+        } catch (ExpiredJwtException e) {
+            log.debug("Token expired at {}; reading claims for the expiry-tolerant path",
+                    e.getClaims().getExpiration());
+            return e.getClaims();
+        }
+    }
+
+    /**
+     * Expiry-tolerant counterpart of {@link #extractClaimByKey(String, String)}.
+     */
+    public Object extractClaimByKeyAllowExpired(String token, String key) {
+        return extractClaimsAllowExpired(token).get(key);
+    }
+
     public String extractSubject(String token) {
         return extractClaims(token).getSubject();
     }
@@ -88,13 +114,13 @@ public class JwtService {
             Date expiration = claims.getExpiration();
             Date now = new Date();
             boolean isValid = !expiration.before(now);
-            
+
             if (!isValid) {
                 log.warn("Token expired. Expiration: {}, Current time: {}", expiration, now);
             } else {
                 log.debug("Token is valid. Expires at: {}", expiration);
             }
-            
+
             return isValid;
         } catch (JwtException e) {
             log.error("Token validation failed: {}", e.getMessage());
@@ -108,7 +134,7 @@ public class JwtService {
     public boolean isTokenValidButMayExpired(String token) {
         try {
             Jwts.parserBuilder().setSigningKey(Keys.hmacShaKeyFor(getKey())).build()
-            .parseClaimsJws(token);
+                    .parseClaimsJws(token);
             return true;
         } catch (ExpiredJwtException e) {
             // Signature/structure are valid; only expiration check failed.

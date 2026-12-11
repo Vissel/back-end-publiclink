@@ -8,6 +8,7 @@ import com.qrpublic.apartment.apiGateway.authentication.JwtTokenProducer;
 import com.qrpublic.apartment.apiGateway.authentication.RefreshTokenService;
 import com.qrpublic.apartment.apiGateway.authentication.RefreshTokenStorageService;
 import com.qrpublic.apartment.apiGateway.authentication.RsaService;
+import com.qrpublic.apartment.apiGateway.authentication.UserSessionActivityService;
 import com.qrpublic.apartment.apiGateway.authentication.request.BasicLoginRequest;
 import com.qrpublic.apartment.apiGateway.authentication.request.ChangePasswordRequest;
 import com.qrpublic.apartment.apiGateway.authentication.request.RefreshTokenRequest;
@@ -56,6 +57,9 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
     @Autowired
     RefreshTokenStorageService storageService;
+
+    @Autowired
+    UserSessionActivityService sessionActivityService;
 
     @Autowired
     UserClient userClient;
@@ -136,6 +140,14 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         // Store refresh token in Redis for banking-grade security
         return refreshTokenService.storeInitialRefreshToken(refreshToken, username, roles)
+                .flatMap(stored -> {
+                    // Start the idle clock at login for non-admins; admins are
+                    // exempt from the inactivity timeout entirely.
+                    if (UserSessionActivityService.isAdminUser(roles)) {
+                        return Mono.just(stored);
+                    }
+                    return sessionActivityService.touch(username).thenReturn(stored);
+                })
                 .map(stored -> {
                     BasicLoginResponse.BasicLoginResponseBuilder builder = BasicLoginResponse.builder()
                             .token(accessToken)

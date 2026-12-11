@@ -23,4 +23,12 @@ public interface LinkService {
     LinkModel generateAuthLink(Map<String, String> claims);
 
     Object extractClaimByKey(String token, String key);
+
+    /**
+     * Same as {@link #extractClaimByKey} but for a signature-valid token whose
+     * expiry has passed. Read paths that intentionally tolerate an expired link
+     * (a seller reviewing a past environment) must use this: the strict variant
+     * throws {@code ExpiredJwtException}, which surfaces as a 500.
+     */
+    Object extractClaimByKeyAllowExpired(String token, String key);
 }

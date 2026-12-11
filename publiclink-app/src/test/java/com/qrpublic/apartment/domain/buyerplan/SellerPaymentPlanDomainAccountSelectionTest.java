@@ -97,33 +97,43 @@ class SellerPaymentPlanDomainAccountSelectionTest {
     // ------------------------------------------------------------------ search
 
     @Test
-    void searchStopsAtTheFirstNonEmptyGroup() {
-        // BUYER full-name group matches; the later groups must never be queried.
+    void typedUsernameIsAlwaysOfferedEvenWhenALookAlikeNameMatchesFirst() {
+        // The reported bug: seller types "micro02" (a real account) but a buyer
+        // whose FULL NAME is "micro02" used to win the search and hide it, so the
+        // plan was bound to micro022. The account named verbatim must come first.
+        AccountDTO named = account("u02", "micro02", "Micro Zero Two", true, "SELLER");
+        AccountDTO lookAlike = account("u022", "micro022", "micro02", true, "BUYER");
         when(operatedUserClient.listAccounts(any())).thenAnswer(inv -> {
             AccountListRequest req = inv.getArgument(0);
+            if (req.getUsernames() != null && !req.getUsernames().isEmpty()) {
+                return Mono.just(page(1, named));
+            }
+            if ("SELLER".equals(req.getRole()) && req.getUsername() != null) {
+                return Mono.just(page(1, named)); // same row again: must not duplicate
+            }
             if ("BUYER".equals(req.getRole()) && req.getName() != null) {
-                return Mono.just(page(1, account("u1", "nguyen.a", "Nguyen A", true, "BUYER")));
+                return Mono.just(page(1, lookAlike));
             }
             return Mono.just(page(0));
         });
 
-        SellerPlanAccountSearchResponse result = domain.searchAccounts("token", "seller01", "Nguyen", 0, 20);
+        SellerPlanAccountSearchResponse result = domain.searchAccounts("token", "seller01", "micro02", 0, 20);
 
-        assertThat(result.getMatchGroup()).isEqualTo(SellerPlanAccountSearchResponse.GROUP_BUYER_NAME);
-        assertThat(result.getTotal()).isEqualTo(1);
-        assertThat(result.getAccounts()).hasSize(1);
-        verify(operatedUserClient, times(1)).listAccounts(any());
+        assertThat(result.getAccounts()).extracting("username").containsExactly("micro02", "micro022");
+        assertThat(result.getMatchGroup()).isEqualTo(SellerPlanAccountSearchResponse.GROUP_SELLER_USERNAME);
+        assertThat(result.getTotal()).isEqualTo(2);
     }
 
     @Test
-    void searchReturnsNoneOnlyAfterAllFourGroupsComeBackEmpty() {
+    void searchReturnsNoneOnlyAfterEverySourceComesBackEmpty() {
         when(operatedUserClient.listAccounts(any())).thenReturn(Mono.just(page(0)));
 
         SellerPlanAccountSearchResponse result = domain.searchAccounts("token", "seller01", "Ghost", 0, 20);
 
         assertThat(result.getMatchGroup()).isEqualTo(SellerPlanAccountSearchResponse.GROUP_NONE);
         assertThat(result.getAccounts()).isEmpty();
-        verify(operatedUserClient, times(4)).listAccounts(any());
+        // exact username + buyer/seller username + buyer/seller name
+        verify(operatedUserClient, times(5)).listAccounts(any());
     }
 
     @Test
@@ -250,6 +260,29 @@ class SellerPaymentPlanDomainAccountSelectionTest {
         PlanAccountRequest acc = new PlanAccountRequest();
         acc.setMode("NEW");
         acc.setFullName("Ghost");
+
+        assertThatThrownBy(() -> domain.createPlan("token", "seller01", acc, null, 3, new BigDecimal("9"), "DAYS"))
+                .isInstanceOf(ApplicationException.class)
+                .extracting("errorCode").isEqualTo(409);
+        verify(operatedUserClient, never()).createAccountOnly(any());
+    }
+
+    @Test
+    void newCreationIsRefusedWhenTheTypedNameIsAnExistingUsername() {
+        // "micro02" typed into an empty-looking picker is an existing account:
+        // minting "micro022" for it (slug + 2) bound the plan to a stranger and
+        // left the real owner paying by transfer for every booking.
+        when(operatedUserClient.listAccounts(any())).thenAnswer(inv -> {
+            AccountListRequest req = inv.getArgument(0);
+            if (req.getUsernames() != null && !req.getUsernames().isEmpty()) {
+                return Mono.just(page(1, account("u02", "micro02", "Micro Zero Two", true, "SELLER")));
+            }
+            return Mono.just(page(0));
+        });
+
+        PlanAccountRequest acc = new PlanAccountRequest();
+        acc.setMode("NEW");
+        acc.setFullName("micro02");
 
         assertThatThrownBy(() -> domain.createPlan("token", "seller01", acc, null, 3, new BigDecimal("9"), "DAYS"))
                 .isInstanceOf(ApplicationException.class)

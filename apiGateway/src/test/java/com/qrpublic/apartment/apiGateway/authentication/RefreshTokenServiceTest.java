@@ -49,6 +49,7 @@ class RefreshTokenServiceTest {
         private RefreshTokenStorageService storageService;
         private Validator validator;
         private UserClient userClient;
+        private UserSessionActivityService sessionActivityService;
         private RefreshTokenService service;
 
         @BeforeEach
@@ -57,12 +58,14 @@ class RefreshTokenServiceTest {
                 storageService = mock(RefreshTokenStorageService.class);
                 validator = mock(Validator.class);
                 userClient = mock(UserClient.class);
+                sessionActivityService = mock(UserSessionActivityService.class);
 
                 service = new RefreshTokenService();
                 ReflectionTestUtils.setField(service, "jwtTokenProducer", jwtTokenProducer);
                 ReflectionTestUtils.setField(service, "storageService", storageService);
                 ReflectionTestUtils.setField(service, "validator", validator);
                 ReflectionTestUtils.setField(service, "userClient", userClient);
+                ReflectionTestUtils.setField(service, "sessionActivityService", sessionActivityService);
                 ReflectionTestUtils.setField(service, "accessExpiration", 3_600_000L);
                 ReflectionTestUtils.setField(service, "refreshExpiration", 86_400_000L);
 
@@ -80,6 +83,11 @@ class RefreshTokenServiceTest {
                 lenient().when(jwtTokenProducer.generateRefreshToken(anyString())).thenReturn("new-refresh-token");
                 lenient().when(storageService.storeRefreshToken(anyString(), anyString(), anyString(), anyLong()))
                                 .thenReturn(Mono.just(true));
+                // Defaults for the tests whose subject is not the idle clock: the
+                // session is active and activity writes succeed.
+                lenient().when(sessionActivityService.isIdleExpired(anyString())).thenReturn(Mono.just(false));
+                lenient().when(sessionActivityService.touch(anyString())).thenReturn(Mono.just(true));
+                lenient().when(sessionActivityService.clear(anyString())).thenReturn(Mono.just(true));
         }
 
         private FindUserResponse account(List<String> roles, String legacyRole, Boolean active) {
@@ -165,5 +173,63 @@ class RefreshTokenServiceTest {
                 StepVerifier.create(service.refreshAccessToken(request()))
                                 .assertNext(response -> assertThat(response.getRoles()).containsExactly("SELLER"))
                                 .verifyComplete();
+        }
+
+        /**
+         * The idle timeout is what actually ends a session that keeps rotating
+         * forever otherwise: once the marker has died, the refresh must not mint a
+         * new pair. The terminal 401 is what makes the SPA call /logout and sign
+         * out.
+         */
+        @Test
+        void anIdleExpiredSessionIsRefusedWithSessionExpired() {
+                when(userClient.findUserByUsername(any()))
+                                .thenReturn(Mono.just(account(List.of("SELLER"), "SELLER", true)));
+                when(sessionActivityService.isIdleExpired(USERNAME)).thenReturn(Mono.just(true));
+
+                StepVerifier.create(service.refreshAccessToken(request()))
+                                .expectErrorSatisfies(error -> assertThat(error)
+                                                .isInstanceOf(BusinessException.class)
+                                                .extracting(e -> ((BusinessException) e).getErrorCode())
+                                                .isEqualTo(ErrorCode.SESSION_EXPIRED))
+                                .verify();
+
+                verify(sessionActivityService).clear(USERNAME);
+                verify(jwtTokenProducer, never()).generateToken(anyString(), anyList(), any());
+                verify(storageService, never()).storeRefreshToken(anyString(), anyString(), anyString(), anyLong());
+        }
+
+        /**
+         * Admins are exempt: their refresh path must not even consult the idle
+         * clock, and must not write an activity marker.
+         */
+        @Test
+        void adminRefreshSkipsTheIdleClockEntirely() {
+                when(userClient.findUserByUsername(any()))
+                                .thenReturn(Mono.just(account(List.of("Admin"), "Admin", true)));
+
+                StepVerifier.create(service.refreshAccessToken(request()))
+                                .assertNext(response -> assertThat(response.getUsername()).isEqualTo(USERNAME))
+                                .verifyComplete();
+
+                verify(sessionActivityService, never()).isIdleExpired(anyString());
+                verify(sessionActivityService, never()).touch(anyString());
+        }
+
+        /**
+         * A refresh is an interaction: a live non-admin session gets its marker
+         * renewed as part of the rotation.
+         */
+        @Test
+        void aLiveRefreshRenewsTheIdleMarker() {
+                when(userClient.findUserByUsername(any()))
+                                .thenReturn(Mono.just(account(List.of("SELLER"), "SELLER", true)));
+
+                StepVerifier.create(service.refreshAccessToken(request()))
+                                .assertNext(response -> assertThat(response.getRefreshToken())
+                                                .isEqualTo("new-refresh-token"))
+                                .verifyComplete();
+
+                verify(sessionActivityService).touch(USERNAME);
         }
 }

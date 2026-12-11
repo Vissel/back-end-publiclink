@@ -26,6 +26,13 @@ public enum ErrorCode {
      */
     ACCOUNT_DISABLED("AUTH_009", "This account has been deactivated. Please contact an administrator.",
             HttpStatus.FORBIDDEN),
+    /**
+     * The session sat idle past session.idle-expiration. Separated from
+     * INVALID_REFRESH_TOKEN so the client can tell "signed out due to
+     * inactivity" from a broken token.
+     */
+    SESSION_EXPIRED("AUTH_010", "Your session has expired due to inactivity. Please sign in again.",
+            HttpStatus.UNAUTHORIZED),
     RATE_LIMIT_EXCEEDED("RATE_001", "Too many requests", HttpStatus.TOO_MANY_REQUESTS),
 
     /** A route target could not be reached: DNS, connection refused, timeout. */

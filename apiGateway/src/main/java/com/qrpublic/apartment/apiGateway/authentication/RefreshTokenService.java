@@ -47,6 +47,9 @@ public class RefreshTokenService {
     @Autowired
     private UserClient userClient;
 
+    @Autowired
+    private UserSessionActivityService sessionActivityService;
+
     @Value("${jwt.expiration}")
     private long accessExpiration;
 
@@ -153,28 +156,29 @@ public class RefreshTokenService {
                                     return Mono.error(new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
                                 }
 
-                                String newAccessToken = jwtTokenProducer.generateToken(
-                                        context.username(), context.roles(), context.name());
-                                String newRefreshToken = jwtTokenProducer.generateRefreshToken(context.username());
-                                String rolesString = String.join(",", context.roles());
-
-                                return storageService.storeRefreshToken(
-                                        newRefreshToken,
-                                        context.username(),
-                                        rolesString,
-                                        refreshExpiration / 1000)
-                                        .map(stored -> RefreshTokenResponse.builder()
-                                                .accessToken(newAccessToken)
-                                                .refreshToken(newRefreshToken)
-                                                .username(context.username())
-                                                .roles(context.roles())
-                                                .expiresAt(new Date(System.currentTimeMillis() + accessExpiration))
-                                                .message("Token refreshed successfully")
-                                                .build())
-                                        .onErrorResume(e -> {
-                                            log.error("Failed to store new refresh token | TraceID: {} | Error: {}",
-                                                    traceId, e.getMessage());
-                                            return Mono.error(new BusinessException(ErrorCode.REFRESH_TOKEN_FAILED));
+                                // Idle-session enforcement: admins are exempt. Everyone
+                                // else must have interacted within session.idle-expiration,
+                                // or the expired session is consumed right here so it can
+                                // never be resumed - the SPA's refresh gets a terminal 401,
+                                // calls /logout and sends the user back to sign in.
+                                if (UserSessionActivityService.isAdminUser(context.roles())) {
+                                    return mintNewPair(traceId, context);
+                                }
+                                return sessionActivityService.isIdleExpired(context.username())
+                                        .flatMap(idleExpired -> {
+                                            if (idleExpired) {
+                                                log.warn(
+                                                        "Refresh refused: session idle-expired | User: {} | TraceID: {}",
+                                                        context.username(), traceId);
+                                                // The rotation step above already consumed the
+                                                // refresh token, so only the activity marker is
+                                                // left to drop. The SPA's refresh gets a terminal
+                                                // 401, calls /logout and signs the user out.
+                                                return sessionActivityService.clear(context.username())
+                                                        .then(Mono.error(
+                                                                new BusinessException(ErrorCode.SESSION_EXPIRED)));
+                                            }
+                                            return mintNewPair(traceId, context);
                                         });
                             });
                 })
@@ -186,6 +190,40 @@ public class RefreshTokenService {
                     if (e instanceof BusinessException) {
                         return Mono.error(e);
                     }
+                    return Mono.error(new BusinessException(ErrorCode.REFRESH_TOKEN_FAILED));
+                });
+    }
+
+    /**
+     * Mints and stores the next token pair. The activity marker is touched in
+     * the same breath for non-admins, so a refresh counts as an interaction and
+     * keeps the idle window sliding; a failed touch never fails the refresh.
+     */
+    private Mono<RefreshTokenResponse> mintNewPair(String traceId, UserTokenContext context) {
+        String newAccessToken = jwtTokenProducer.generateToken(
+                context.username(), context.roles(), context.name());
+        String newRefreshToken = jwtTokenProducer.generateRefreshToken(context.username());
+        String rolesString = String.join(",", context.roles());
+
+        return storageService.storeRefreshToken(
+                newRefreshToken,
+                context.username(),
+                rolesString,
+                refreshExpiration / 1000)
+                .flatMap(stored -> UserSessionActivityService.isAdminUser(context.roles())
+                        ? Mono.just(stored)
+                        : sessionActivityService.touch(context.username()).thenReturn(stored))
+                .map(stored -> RefreshTokenResponse.builder()
+                        .accessToken(newAccessToken)
+                        .refreshToken(newRefreshToken)
+                        .username(context.username())
+                        .roles(context.roles())
+                        .expiresAt(new Date(System.currentTimeMillis() + accessExpiration))
+                        .message("Token refreshed successfully")
+                        .build())
+                .onErrorResume(e -> {
+                    log.error("Failed to store new refresh token | TraceID: {} | Error: {}",
+                            traceId, e.getMessage());
                     return Mono.error(new BusinessException(ErrorCode.REFRESH_TOKEN_FAILED));
                 });
     }
@@ -213,6 +251,7 @@ public class RefreshTokenService {
 
                     return storageService.deleteRefreshToken(token)
                             .then(storageService.blacklistToken(token, refreshExpiration / 1000))
+                            .then(sessionActivityService.clear(username))
                             .doOnSuccess(
                                     success -> log.info("User logged out and tokens revoked | User: {} | TraceID: {}",
                                             username, traceId))

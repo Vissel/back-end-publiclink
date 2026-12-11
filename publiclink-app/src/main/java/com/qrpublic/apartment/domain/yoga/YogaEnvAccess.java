@@ -57,7 +57,10 @@ public class YogaEnvAccess {
         if (token == null || token.isBlank() || !linkService.validateLinkButNotExpiredValidation(token)) {
             throw new ApplicationException("Invalid link.", 401);
         }
-        String requestUuid = (String) linkService.extractClaimByKey(token, LinkConstant.CLAIM_SUBJECT);
+        // Expiry-tolerant extraction: the guard above deliberately accepts an
+        // expired link, so reading the subject must not strict-parse and throw
+        // ExpiredJwtException (which escaped as a 500 on plan/list).
+        String requestUuid = (String) linkService.extractClaimByKeyAllowExpired(token, LinkConstant.CLAIM_SUBJECT);
         YogaEnvModel env = coreYogaEnvironmentService.resolveByRequestUuid(requestUuid);
         if (!CoreYogaEnvironmentService.TYPE_YOGA.equals(env.getProductType())) {
             throw new ApplicationException("This link is not a yoga booking page.", 400);

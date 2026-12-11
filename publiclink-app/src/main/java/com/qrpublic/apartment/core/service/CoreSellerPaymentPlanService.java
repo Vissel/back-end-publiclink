@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -25,6 +26,12 @@ import java.util.UUID;
  * calendar windows beginning on their creation date; BOOKINGS packages consume
  * one unit per reservation. Booking writes run under a pessimistic row lock so
  * concurrent requests cannot oversell a booking-count package.
+ *
+ * A buyer may hold SEVERAL plans on the same page (they can pay for more
+ * classes), so nothing here assumes one plan per buyer: a new DAYS package
+ * continues after the latest still-valid window instead of overlapping it, and
+ * every lookup that used to return "the" plan now picks the one that covers the
+ * date being asked about.
  */
 @Slf4j
 @Service
@@ -44,9 +51,6 @@ public class CoreSellerPaymentPlanService {
             String buyerUsername, String buyerEmail, int totalDays, BigDecimal amountVnd, String quotaType) {
         SaleEnvironment env = saleEnvironmentRepository.findById(envId)
                 .orElseThrow(() -> new ResourceNotFoundException("Environment not found: " + envId));
-        if (sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername(envId, buyerUsername).isPresent()) {
-            throw new ApplicationException("This buyer already has a plan in this environment.", 409);
-        }
         if (totalDays <= 0) {
             throw new ApplicationException("The plan must cover at least one day or booking.", 400);
         }
@@ -63,11 +67,29 @@ public class CoreSellerPaymentPlanService {
         plan.setUsedBookings(0);
         plan.setQuotaType(normalizeQuotaType(quotaType));
         if (SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType())) {
-            setWindowFrom(plan, coreTimezoneService.getToday());
+            setWindowFrom(plan, nextStartFor(envId, buyerUsername));
         }
         plan.setAmountVnd(amountVnd);
         plan.setState("ACTIVE");
         return toModel(sellerPaymentPlanRepository.save(plan));
+    }
+
+    /**
+     * Start date of a new DAYS package for a buyer who may already own plans on
+     * this page. A package that is still valid - today is not after its
+     * valid_until - must not be overlapped, so the new window opens the day
+     * after the latest such end date. An expired history, or a booking-count
+     * one that has no window at all, starts today as usual.
+     */
+    private LocalDate nextStartFor(String envId, String buyerUsername) {
+        LocalDate today = coreTimezoneService.getToday();
+        return sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername(envId, buyerUsername).stream()
+                .filter(existing -> SellerPaymentPlan.QUOTA_DAYS.equals(existing.getQuotaType()))
+                .map(SellerPaymentPlan::getValidUntil)
+                .filter(until -> until != null && !today.isAfter(until))
+                .max(Comparator.naturalOrder())
+                .map(until -> until.plusDays(1))
+                .orElse(today);
     }
 
     /**
@@ -170,9 +192,45 @@ public class CoreSellerPaymentPlanService {
 
     @Transactional(readOnly = true)
     public SellerPlanModel findByEnvAndBuyer(String envId, String buyerUsername) {
-        return sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername(envId, buyerUsername)
+        return findPlanForDate(envId, buyerUsername, coreTimezoneService.getToday());
+    }
+
+    /** Every plan this buyer holds on this page, oldest first. */
+    @Transactional(readOnly = true)
+    public List<SellerPlanModel> findPlansByEnvAndBuyer(String envId, String buyerUsername) {
+        return sellerPaymentPlanRepository.findByEnvIdAndBuyerUsername(envId, buyerUsername).stream()
                 .map(this::toModel)
-                .orElse(null);
+                .toList();
+    }
+
+    /**
+     * The plan that can pay for a class on {@code date}. An active plan with
+     * quota left wins; otherwise the first plan whose window covers the date is
+     * returned anyway so the caller can still explain WHY it cannot be used
+     * (not active / exhausted) instead of claiming the buyer has no plan.
+     */
+    @Transactional(readOnly = true)
+    public SellerPlanModel findPlanForDate(String envId, String buyerUsername, LocalDate date) {
+        LocalDate day = date == null ? coreTimezoneService.getToday() : date;
+        List<SellerPlanModel> covering = findPlansByEnvAndBuyer(envId, buyerUsername).stream()
+                .filter(plan -> coversDate(plan, day))
+                .toList();
+        return covering.stream()
+                .filter(plan -> "ACTIVE".equals(plan.getState()) && plan.getRemainingDays() > 0)
+                .findFirst()
+                .orElseGet(() -> covering.isEmpty() ? null : covering.get(0));
+    }
+
+    /** BOOKINGS packages have no window, so any date is acceptable. */
+    private static boolean coversDate(SellerPlanModel plan, LocalDate day) {
+        if (plan.countsBookings()) {
+            return true;
+        }
+        if (plan.getValidFrom() == null || plan.getValidUntil() == null) {
+            return false;
+        }
+        return !day.isBefore(LocalDate.parse(plan.getValidFrom()))
+                && !day.isAfter(LocalDate.parse(plan.getValidUntil()));
     }
 
     @Transactional(readOnly = true)
@@ -269,6 +327,9 @@ public class CoreSellerPaymentPlanService {
         int used = usedOf(plan, today);
         boolean days = SellerPaymentPlan.QUOTA_DAYS.equals(plan.getQuotaType());
         boolean expired = days && plan.getValidUntil() != null && today.isAfter(plan.getValidUntil());
+        // The read surface decides ACTIVE vs INACTIVE from the validity date, so
+        // a window that has already elapsed can never look active to the seller.
+        String state = expired ? "INACTIVE" : plan.getState();
         return SellerPlanModel.builder()
                 .sellerPlanCode(plan.getSellerPlanCode())
                 .envId(plan.getSaleEnvironment().getEnvId())
@@ -285,7 +346,7 @@ public class CoreSellerPaymentPlanService {
                 .validUntil(days && plan.getValidUntil() != null ? plan.getValidUntil().toString() : null)
                 .expired(expired)
                 .amountVnd(plan.getAmountVnd())
-                .state(plan.getState())
+                .state(state)
                 .createdAt(DateUtils.dateToString(plan.getCreatedAt()))
                 .build();
     }

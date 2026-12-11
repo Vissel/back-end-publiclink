@@ -21,9 +21,14 @@ public interface SellerPaymentPlanRepository extends JpaRepository<SellerPayment
                         + " ORDER BY p.createdAt DESC")
         List<SellerPaymentPlan> findByEnvId(@Param("envId") String envId);
 
+        /**
+         * Every plan one buyer holds on one page, oldest first. A buyer may own
+         * several (they can pay for more classes), so this is deliberately a
+         * list: the caller picks the window that covers the date it cares about.
+         */
         @Query("SELECT p FROM SellerPaymentPlan p WHERE p.saleEnvironment.envId = :envId"
-                        + " AND p.buyerUsername = :buyerUsername")
-        Optional<SellerPaymentPlan> findByEnvIdAndBuyerUsername(@Param("envId") String envId,
+                        + " AND p.buyerUsername = :buyerUsername ORDER BY p.createdAt ASC")
+        List<SellerPaymentPlan> findByEnvIdAndBuyerUsername(@Param("envId") String envId,
                         @Param("buyerUsername") String buyerUsername);
 
         /**

@@ -28,7 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -45,6 +48,9 @@ public class SellerPaymentPlanDomain {
 
     /** How many slug suffixes the NEW branch tries before giving up. */
     private static final int CREATE_USERNAME_ATTEMPTS = 5;
+
+    /** Upper bound on the rows one merged picker query gathers before slicing. */
+    private static final int MERGE_WINDOW_CAP = 200;
 
     @Autowired
     private YogaEnvAccess yogaEnvAccess;
@@ -288,58 +294,138 @@ public class SellerPaymentPlanDomain {
     }
 
     /**
-     * Four groups tried in priority order, stopping at the first whose total is
-     * positive: BUYER full name, BUYER username, SELLER full name, SELLER
-     * username. Matching is a literal, case-insensitive contains over the
-     * authoritative identity service (never only the local business table), and
-     * inactive accounts are included so a match is never mistaken for absence.
-     * An upstream failure is an error, not an empty result.
+     * Ranked merge of the account directory for the buyer picker: the account
+     * whose username is exactly what was typed, then username matches (buyers,
+     * then sellers), then full-name matches (buyers, then sellers), de-duplicated
+     * by identity.
+     *
+     * <p>
+     * The previous version stopped at the first non-empty group, which let a
+     * buyer whose <em>full name</em> equals another account's <em>username</em>
+     * hide that account entirely: typing {@code micro02} returned only the
+     * look-alike account {@code micro022} (full name {@code micro02}), so the
+     * seller could not bind the plan to {@code micro02} and silently bound it to
+     * {@code micro022}. That account's own login then owned no plan on the page
+     * and fell back to pay-as-you-go - the transfer screen the buyer kept seeing.
+     * Matching stays a literal, case-insensitive contains over the authoritative
+     * identity service, and inactive accounts are still included so a match is
+     * never mistaken for absence. An upstream failure is an error, not an empty
+     * result.
      */
     private SellerPlanAccountSearchResponse searchAccounts(String query, int page, int size) {
         String trimmed = query == null ? "" : query.trim();
+        int effectivePage = Math.max(0, page);
+        int effectiveSize = size <= 0 ? 20 : size;
         SellerPlanAccountSearchResponse response = new SellerPlanAccountSearchResponse();
-        response.setPage(page);
-        response.setSize(size);
+        response.setPage(effectivePage);
+        response.setSize(effectiveSize);
         if (trimmed.isEmpty()) {
             response.setAccounts(List.of());
             response.setTotal(0);
             response.setMatchGroup(SellerPlanAccountSearchResponse.GROUP_NONE);
             return response;
         }
-        Group[] groups = {
-                new Group(SellerPlanAccountSearchResponse.GROUP_BUYER_NAME, UserType.BUYER.name(), true),
-                new Group(SellerPlanAccountSearchResponse.GROUP_BUYER_USERNAME, UserType.BUYER.name(), false),
-                new Group(SellerPlanAccountSearchResponse.GROUP_SELLER_NAME, UserType.SELLER.name(), true),
-                new Group(SellerPlanAccountSearchResponse.GROUP_SELLER_USERNAME, UserType.SELLER.name(), false),
-        };
-        for (Group group : groups) {
-            AccountListRequest request = new AccountListRequest();
-            request.setRole(group.role());
-            if (group.byName()) {
-                request.setName(trimmed);
-            } else {
-                request.setUsername(trimmed);
-            }
-            request.setLiteralSearch(true);
-            request.setActive(null);
-            request.setPage(page);
-            request.setSize(size);
-            AccountPageResponse data = callList(request);
-            if (data != null && data.getTotal() > 0) {
-                response.setMatchGroup(group.key());
-                response.setTotal(data.getTotal());
-                response.setAccounts(data.getListAccount() == null ? List.of()
-                        : data.getListAccount().stream().map(this::toView).toList());
-                return response;
-            }
+
+        // A page of a merged result cannot be fetched from one group, so gather
+        // enough rows to slice the requested page locally. The cap keeps a broad
+        // query from turning the picker into an unbounded fan-out.
+        int window = Math.min((effectivePage + 1) * effectiveSize, MERGE_WINDOW_CAP);
+        Map<String, SellerPlanAccountView> merged = new LinkedHashMap<>();
+        String matchGroup = SellerPlanAccountSearchResponse.GROUP_NONE;
+
+        // 1. The username typed verbatim, whatever its role: this is the account
+        // the seller actually named, so it must always be offered.
+        matchGroup = mergeInto(merged, callList(exactUsernameQuery(trimmed, window)), null, matchGroup);
+        // 2./3. Username contains, buyers then sellers.
+        matchGroup = mergeInto(merged, callList(textQuery(UserType.BUYER.name(), trimmed, false, window)),
+                SellerPlanAccountSearchResponse.GROUP_BUYER_USERNAME, matchGroup);
+        matchGroup = mergeInto(merged, callList(textQuery(UserType.SELLER.name(), trimmed, false, window)),
+                SellerPlanAccountSearchResponse.GROUP_SELLER_USERNAME, matchGroup);
+        // 4./5. Full name contains. Only asked for when the username sources have
+        // not already filled the window, so a typed username costs three calls.
+        if (merged.size() < window) {
+            matchGroup = mergeInto(merged, callList(textQuery(UserType.BUYER.name(), trimmed, true, window)),
+                    SellerPlanAccountSearchResponse.GROUP_BUYER_NAME, matchGroup);
         }
-        response.setAccounts(List.of());
-        response.setTotal(0);
-        response.setMatchGroup(SellerPlanAccountSearchResponse.GROUP_NONE);
+        if (merged.size() < window) {
+            matchGroup = mergeInto(merged, callList(textQuery(UserType.SELLER.name(), trimmed, true, window)),
+                    SellerPlanAccountSearchResponse.GROUP_SELLER_NAME, matchGroup);
+        }
+
+        List<SellerPlanAccountView> all = new ArrayList<>(merged.values());
+        int from = Math.min(effectivePage * effectiveSize, all.size());
+        int to = Math.min(from + effectiveSize, all.size());
+        response.setAccounts(List.copyOf(all.subList(from, to)));
+        // The merged count of the gathered window, not a per-group total.
+        response.setTotal(all.size());
+        response.setMatchGroup(matchGroup);
         return response;
     }
 
-    private record Group(String key, String role, boolean byName) {
+    private AccountListRequest exactUsernameQuery(String username, int size) {
+        AccountListRequest request = new AccountListRequest();
+        request.setUsernames(List.of(username));
+        request.setActive(null);
+        request.setPage(0);
+        request.setSize(size);
+        return request;
+    }
+
+    private AccountListRequest textQuery(String role, String text, boolean byName, int size) {
+        AccountListRequest request = new AccountListRequest();
+        request.setRole(role);
+        if (byName) {
+            request.setName(text);
+        } else {
+            request.setUsername(text);
+        }
+        request.setLiteralSearch(true);
+        request.setActive(null);
+        request.setPage(0);
+        request.setSize(size);
+        return request;
+    }
+
+    /**
+     * Adds the rows that are not already merged and returns the group the merged
+     * list starts in (the first source that contributed a row).
+     */
+    private String mergeInto(Map<String, SellerPlanAccountView> merged, AccountPageResponse data,
+            String group, String current) {
+        if (data == null || data.getListAccount() == null) {
+            return current;
+        }
+        String match = current;
+        for (AccountDTO dto : data.getListAccount()) {
+            if (!holdsPickerRole(dto)) {
+                continue;
+            }
+            String key = dto.getUserId() == null || dto.getUserId().isBlank()
+                    ? "username:" + dto.getUsername()
+                    : dto.getUserId();
+            if (merged.putIfAbsent(key, toView(dto)) != null) {
+                continue;
+            }
+            if (SellerPlanAccountSearchResponse.GROUP_NONE.equals(match)) {
+                match = group != null ? group
+                        : (UserType.SELLER.name().equals(identityRole(dto))
+                                ? SellerPlanAccountSearchResponse.GROUP_SELLER_USERNAME
+                                : SellerPlanAccountSearchResponse.GROUP_BUYER_USERNAME);
+            }
+        }
+        return match;
+    }
+
+    /** Only accounts a plan may be bound to: buyers and sellers, never admins. */
+    private static boolean holdsPickerRole(AccountDTO dto) {
+        List<String> roles = dto.getRoles();
+        if (roles == null || roles.isEmpty()) {
+            // The exact-username lookup omits the role filter; re-resolution of the
+            // picked account still verifies the identity before anything is written.
+            return true;
+        }
+        return roles.stream().anyMatch(role -> UserType.BUYER.name().equalsIgnoreCase(role)
+                || UserType.SELLER.name().equalsIgnoreCase(role));
     }
 
     /**

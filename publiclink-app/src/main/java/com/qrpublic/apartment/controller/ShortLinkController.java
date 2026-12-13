@@ -32,7 +32,9 @@ import java.util.regex.Pattern;
 @RestController
 public class ShortLinkController {
 
-    /** Slugs are built from [a-z0-9-]; anything else is bounced to the bare page. */
+    /**
+     * Slugs are built from [a-z0-9-]; anything else is bounced to the bare page.
+     */
     private static final Pattern SLUG_PATTERN = Pattern.compile("[A-Za-z0-9-]{1,160}");
 
     @GetMapping("/s/{slug}")

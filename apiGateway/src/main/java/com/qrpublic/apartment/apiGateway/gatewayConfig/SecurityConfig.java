@@ -112,9 +112,9 @@ public class SecurityConfig {
                                                                 // route. Every mutation stays behind the
                                                                 // authenticated rules above/below.
                                                                 "/s/**")// temporary allow user
-                                                                                                // creation without auth
-                                                                                                // for
-                                                                                                // testing
+                                                                        // creation without auth
+                                                                        // for
+                                                                        // testing
                                                 .permitAll()
                                                 // Internal service writes (for example booking chat messages)
                                                 // must never be exposed through the public gateway.

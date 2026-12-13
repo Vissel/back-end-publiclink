@@ -34,7 +34,8 @@ import java.util.Map;
  * product title;</li>
  * <li>every row whose stored token is empty (the legacy create path stored an
  * empty string, so its link never worked) gets a real token, valid until its
- * planned end or for the configured link lifetime when that end has passed.</li>
+ * planned end or for the configured link lifetime when that end has
+ * passed.</li>
  * </ul>
  *
  * <p>
@@ -116,7 +117,10 @@ public class SlugBackfillRunner implements ApplicationRunner {
         }
     }
 
-    /** Gives a token-less environment a working token; false when it has no request UUID. */
+    /**
+     * Gives a token-less environment a working token; false when it has no request
+     * UUID.
+     */
     private boolean mintToken(SaleEnvironment env) {
         Request request = env.getRequest();
         if (request == null || request.getReqUUID() == null || request.getReqUUID().isBlank()) {

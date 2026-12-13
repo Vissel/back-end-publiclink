@@ -2,6 +2,7 @@ package com.qrpublic.apartment.saleenv.impl;
 
 import com.qrpublic.apartment.constant.CommonConstant;
 import com.qrpublic.apartment.constant.LinkConstant;
+import com.qrpublic.apartment.core.linkBuilder.LinkBuilder;
 import com.qrpublic.apartment.core.model.LinkModel;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
 import com.qrpublic.apartment.domain.paymentplan.PaymentPlanService;
@@ -332,7 +333,10 @@ public class SellerServiceImpl implements SellerService {
     private static List<OrderDTO> buildOrderDTOs(List<com.qrpublic.apartment.entity.Order> listOrder) {
         List<OrderDTO> orderDTOs = new ArrayList<>();
         if (listOrder != null && !listOrder.isEmpty()) {
-            String publicLink = listOrder.get(0).getSaleEnvironment().getPublicLink();
+            SaleEnvironment env = listOrder.get(0).getSaleEnvironment();
+            String publicLink = env.getSlug() != null && !env.getSlug().isBlank()
+                    ? LinkBuilder.buildShortLink(env.getSlug())
+                    : env.getPublicLink();
             listOrder.forEach(o -> orderDTOs.add(buildOrderDTO(o, o.getOrderedAt().getTime(), publicLink)));
         }
         return orderDTOs;

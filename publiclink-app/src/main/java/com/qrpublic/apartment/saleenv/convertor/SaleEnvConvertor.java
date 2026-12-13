@@ -33,7 +33,7 @@ public class SaleEnvConvertor {
                 List<OrderDTO> orders = org.hibernate.Hibernate.isInitialized(env.getListOrder())
                                 ? createListOrderDTO(env.getListOrder())
                                 : List.of();
-                final String publicLink = LinkBuilder.buildPublicLink(env.getPublicLink());
+                final String publicLink = publicLinkOf(env);
                 return SaleEnvDTO.builder()
                                 .createdAt(Utils.formatTimeStamp(env.getCreatedAt()))
                                 .endedAt(DateUtils.dateToLocalTimeString(env.getEndedAt()))
@@ -68,7 +68,7 @@ public class SaleEnvConvertor {
                 List<OrderDTO> orderDTOs = (orders != null && !orders.isEmpty())
                                 ? createListOrderDTO(orders)
                                 : List.of();
-                final String publicLink = LinkBuilder.buildPublicLink(env.getPublicLink());
+                final String publicLink = publicLinkOf(env);
                 return SaleEnvDTO.builder()
                                 .createdAt(Utils.formatTimeStamp(env.getCreatedAt()))
                                 .endedAt(DateUtils.dateToLocalTimeString(env.getEndedAt()))
@@ -97,12 +97,23 @@ public class SaleEnvConvertor {
         private static List<OrderDTO> createListOrderDTO(List<com.qrpublic.apartment.entity.Order> listOrder) {
                 List<OrderDTO> orderDTOs = new ArrayList<>();
                 if (listOrder != null && !listOrder.isEmpty()) {
-                        String publicLink = listOrder.get(0).getSaleEnvironment().getPublicLink();
+                        String publicLink = publicLinkOf(listOrder.get(0).getSaleEnvironment());
                         listOrder.stream().forEach(
                                         o -> orderDTOs.add(OrderConvertor.createOrderDTO(o, o.getOrderedAt().getTime(),
                                                         publicLink)));
                 }
                 return orderDTOs;
+        }
+
+        /**
+         * Shareable address of an environment: the short slug link once the row
+         * has one (everything minted since changeset 053), otherwise the legacy
+         * token URL so pre-backfill rows keep a working page.
+         */
+        private static String publicLinkOf(SaleEnvironment env) {
+                return env.getSlug() != null && !env.getSlug().isBlank()
+                                ? LinkBuilder.buildShortLink(env.getSlug())
+                                : LinkBuilder.buildPublicLink(env.getPublicLink());
         }
 
         public static SaleEnvDTO buildSaleEnvDTOFromModel(SaleEnvironmentModel model) {
@@ -118,7 +129,9 @@ public class SaleEnvConvertor {
                 final Date sellerAutheLinkExpire = model.getSeller().getSellerLinkModel() != null
                                 ? model.getSeller().getSellerLinkModel().getExpire()
                                 : null;
-                final String publicLink = LinkBuilder.buildPublicLink(model.getPublicLink());
+                final String publicLink = model.getSlug() != null && !model.getSlug().isBlank()
+                                ? LinkBuilder.buildShortLink(model.getSlug())
+                                : LinkBuilder.buildPublicLink(model.getPublicLink());
                 return SaleEnvDTO.builder()
                                 .requestUUID(model.getRequestUUID())
                                 .createdAt(model.getCreatedAt())

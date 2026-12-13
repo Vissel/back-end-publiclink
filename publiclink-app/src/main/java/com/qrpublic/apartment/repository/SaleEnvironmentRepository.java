@@ -20,6 +20,11 @@ public interface SaleEnvironmentRepository extends JpaRepository<SaleEnvironment
 
         Optional<SaleEnvironment> findByPublicLink(String publicLink);
 
+        /** Buyer-facing short link lookup: /s/<slug> resolves through this. */
+        Optional<SaleEnvironment> findBySlug(String slug);
+
+        boolean existsBySlug(String slug);
+
         @Transactional
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT se FROM SaleEnvironment se LEFT JOIN FETCH se.request r WHERE r.reqUUID = :reqUUID")

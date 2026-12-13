@@ -123,7 +123,8 @@ public class PageController {
     }
 
     /**
-     * The public sale page.
+     * The public sale page. Callers hold either the short-link slug or, on
+     * links shared before the slug existed, the raw token.
      *
      * @param mediaMode {@code reference} returns the gallery as media URLs and
      *                  skips loading the stored bytes; the default returns the
@@ -131,11 +132,20 @@ public class PageController {
      */
     @PostMapping("/publink")
     public Mono<ResponseEntity<GetSaleSpaceResponse>> accessPublicLink(
-            @RequestParam String token,
+            @RequestParam(required = false) String token,
+            @RequestParam(required = false) String slug,
             @RequestParam(value = "mediaMode", required = false) String mediaMode,
             @RequestHeader Map<String, Object> headers) {
         boolean referenceMedia = MEDIA_MODE_REFERENCE.equalsIgnoreCase(mediaMode);
-        return Mono.fromCallable(() -> saleSpaceService.getSaleSpace(token, headers, referenceMedia))
+        return Mono.fromCallable(() -> {
+            if (slug != null && !slug.isBlank()) {
+                return saleSpaceService.getSaleSpaceBySlug(slug, headers, referenceMedia);
+            }
+            if (token == null || token.isBlank()) {
+                throw new com.qrpublic.apartment.exception.ValidationException("Missing token or slug.");
+            }
+            return saleSpaceService.getSaleSpace(token, headers, referenceMedia);
+        })
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(ResponseEntityConvertor::convertToMonoResponseEntity);
     }

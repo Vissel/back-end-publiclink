@@ -1,10 +1,12 @@
 package com.qrpublic.apartment.domain.environment;
 
+import com.qrpublic.apartment.core.linkBuilder.LinkSlugService;
 import com.qrpublic.apartment.core.model.LinkModel;
 import com.qrpublic.apartment.core.model.PlanGateModel;
 import com.qrpublic.apartment.core.service.CorePaymentPlanService;
 import com.qrpublic.apartment.core.service.CoreSaleEnvironmentService;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
+import com.qrpublic.apartment.core.service.CoreUserService;
 import com.qrpublic.apartment.entity.Request;
 import com.qrpublic.apartment.entity.SaleEnvironment;
 import com.qrpublic.apartment.exception.ApplicationException;
@@ -60,6 +62,10 @@ class EnvironmentTimeAdminDomainTest {
     private CoreTimezoneService coreTimezoneService;
     @Mock
     private LinkService linkService;
+    @Mock
+    private LinkSlugService linkSlugService;
+    @Mock
+    private CoreUserService coreUserService;
 
     @InjectMocks
     private EnvironmentTimeAdminDomain domain;
@@ -88,6 +94,7 @@ class EnvironmentTimeAdminDomainTest {
         when(corePaymentPlanService.findAssignmentDeadline(PLAN)).thenReturn(TEN_DAYS_LATER);
         when(linkService.generateSecureUrlUntil(eq(REQ_UUID), anyMap(), any(Timestamp.class)))
                 .thenReturn(new LinkModel("new-token", NOW, TEN_DAYS_LATER));
+        when(linkSlugService.mintSlug(OWNER, null)).thenReturn("seller-1-short-link");
 
         var dto = domain.activate(activate(NOW.getTime(), 5));
 
@@ -97,6 +104,8 @@ class EnvironmentTimeAdminDomainTest {
         assertThat(env.getEndedAt()).isNull();
         assertThat(env.getPlanUserCode()).isEqualTo(PLAN);
         assertThat(env.getPublicLink()).isEqualTo("new-token");
+        // The shared slug is minted once, on first activation.
+        assertThat(env.getSlug()).isEqualTo("seller-1-short-link");
         assertThat(dto.isEnvStatus()).isTrue();
         verify(corePaymentPlanService).consumeOne(OWNER, null, PLAN);
         verify(coreSaleEnvironmentService).clearEndedAt("env-1");

@@ -9,6 +9,7 @@ import com.qrpublic.apartment.adapter.user.response.UserAuthTokenResponse;
 import com.qrpublic.apartment.constant.CommonConstant;
 import com.qrpublic.apartment.constant.LinkConstant;
 import com.qrpublic.apartment.core.linkBuilder.LinkBuilder;
+import com.qrpublic.apartment.core.linkBuilder.LinkSlugService;
 import com.qrpublic.apartment.core.model.*;
 import com.qrpublic.apartment.core.service.CoreEnvironmentService;
 import com.qrpublic.apartment.core.service.CoreProductService;
@@ -120,18 +121,32 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
     @Autowired
     private com.qrpublic.apartment.core.service.CoreTimezoneService coreTimezoneService;
 
+    @Autowired
+    private LinkSlugService linkSlugService;
+
     @Override
     public SaleEnvironment generateSaleEnvironment(Request request) {
         log.info("Creating sale environment.");
         SaleEnvironment env = repo.save(new SaleEnvironment(request));
         if (env.getEnvId() != null && !env.getEnvId().isBlank()) {
-            final String publicLink = "";
-            // generatePublicLink(env, request);
-            log.info("Creating sale environment. Public link:{}", publicLink);
-            env.setPublicLink(publicLink);
+            // Legacy admin path: the environment starts running immediately, so
+            // it gets both halves of the address - the token it stores and the
+            // short slug the buyer is handed.
+            final String owner = request.getSellerName() == null ? "" : request.getSellerName();
+            final LinkModel linkModel = linkService.generateSecureUrl(
+                    request.getReqUUID(), Map.of(LinkConstant.PARAM_USERNAME, owner), linkAuthExpiredMillis);
+            env.setPublicLink(linkModel.getToken());
+            env.setSlug(linkSlugService.mintSlug(owner, firstProductNameOf(request)));
+            log.info("Creating sale environment. Public link:{}", env.getSlug());
         }
         log.info("Creating sale environment. Update DB and done.{}", CommonConstant.END);
         return repo.save(env);
+    }
+
+    private String firstProductNameOf(Request request) {
+        return request.getProducts() == null || request.getProducts().isEmpty()
+                ? null
+                : request.getProducts().get(0).getProductName();
     }
 
     /**
@@ -215,6 +230,13 @@ public class SaleEnvironmentServiceImpl implements SaleEnvironmentService {
                 window.end());
         log.debug("Generated public link for sale window [{} .. {}]", window.start(), window.end());
         env.setPublicLink(linkModel.getToken());
+        final String sellerDisplayName = requestObject.getSellerRequest().getName() != null
+                && !requestObject.getSellerRequest().getName().isBlank()
+                        ? requestObject.getSellerRequest().getName()
+                        : sellerUsername;
+        env.setSlug(linkSlugService.mintSlug(
+                sellerDisplayName,
+                requestObject.getProductRequest() != null ? requestObject.getProductRequest().getName() : null));
         env.setWillStartedAt(new java.sql.Timestamp(window.start().getTime()));
         env.setWillEndedAt(new java.sql.Timestamp(window.end().getTime()));
         env.setState(true);

@@ -166,6 +166,12 @@
     <changeSet id="052" author="thach">
         <sqlFile path="db/changelog/changeset-052-allow-multiple-plans-per-buyer.sql"/>
     </changeSet>
+    <!-- Stable short public links: sale_environment.slug backs /s/<slug>, which
+         the gateway maps to the app and which never changes when the JWT is
+         re-minted. Existing rows are backfilled by SlugBackfillRunner. -->
+    <changeSet id="053" author="thach">
+        <sqlFile path="db/changelog/changeset-053-add-sale-env-slug.sql"/>
+    </changeSet>
     <!-- Chat tables moved to the chat-app module, which owns the chat_schema.
          publiclink-app stays the sole DDL owner of publiclink-db.
     <changeSet id="021" author="thach">

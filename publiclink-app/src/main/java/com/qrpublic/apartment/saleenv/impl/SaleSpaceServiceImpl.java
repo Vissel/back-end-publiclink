@@ -3,6 +3,7 @@ package com.qrpublic.apartment.saleenv.impl;
 import com.qrpublic.apartment.constant.CommonConstant;
 import com.qrpublic.apartment.constant.HeaderConstant;
 import com.qrpublic.apartment.constant.LinkConstant;
+import com.qrpublic.apartment.core.linkBuilder.LinkBuilder;
 import com.qrpublic.apartment.core.model.EnvStateEnum;
 import com.qrpublic.apartment.core.model.UserModel;
 import com.qrpublic.apartment.core.service.CoreRequestService;
@@ -11,6 +12,7 @@ import com.qrpublic.apartment.core.service.CoreUserService;
 import com.qrpublic.apartment.domain.transferinfo.EnvironmentTransferDomain;
 import com.qrpublic.apartment.entity.*;
 import com.qrpublic.apartment.exception.EnvironmentCreationException;
+import com.qrpublic.apartment.exception.ValidationException;
 import com.qrpublic.apartment.integration.SecurityCheckClient;
 import com.qrpublic.apartment.product.ProductMediaAssetDomain;
 import com.qrpublic.apartment.repository.PictureRepository;
@@ -80,6 +82,30 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
     @Override
     public Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers) {
         return getSaleSpace(token, headers, false);
+    }
+
+    /**
+     * The page only ever holds the slug, so the JWT behind it is resolved here
+     * and never stored in the browser address. Everything else - expiry
+     * tolerance, seller view, media mode - is the token path unchanged.
+     */
+    @Override
+    public Result<GetSaleSpaceResponse> getSaleSpaceBySlug(String slug, Map<String, Object> headers,
+            boolean referenceMedia) {
+        return getSaleSpace(tokenForSlug(slug), headers, referenceMedia);
+    }
+
+    /** Stored token of a short link, or a 400 when the slug is unknown/empty. */
+    private String tokenForSlug(String slug) {
+        if (slug == null || slug.isBlank()) {
+            throw new ValidationException("Invalid link.");
+        }
+        SaleEnvironment env = saleEnvironmentRepository.findBySlug(slug.trim())
+                .orElseThrow(() -> new ValidationException("Invalid link."));
+        if (env.getPublicLink() == null || env.getPublicLink().isBlank()) {
+            throw new ValidationException("Invalid link.");
+        }
+        return env.getPublicLink();
     }
 
     /**
@@ -257,7 +283,11 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
             response.setIsSellerView(true);
         }
 
-        response.setPublicLink(saleEnvironment.getPublicLink());
+        response.setPublicLink(shortPublicLink(saleEnvironment));
+        // The page needs the minted token for the order/booking writes that
+        // still take it; handing it back in the JSON body keeps it out of the
+        // URL while granting exactly the capability the link holder already has.
+        response.setLinkToken(saleEnvironment.getPublicLink());
         response.setEnvState(saleEnvironment.isState() ? EnvStateEnum.ACTIVE.name() : EnvStateEnum.INACTIVE.name());
         if (saleEnvironment.getCreatedAt() != null) {
             response.setCreatedAt(saleEnvironment.getCreatedAt().toString());
@@ -280,7 +310,7 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
         // independently of this field. Personal purchase history goes through
         // the new /api/v1/bookings/history endpoint.
         if (isValidSellerView) {
-            response.setListOrder(toOrderDTOs(orders, saleEnvironment.getPublicLink()));
+            response.setListOrder(toOrderDTOs(orders, shortPublicLink(saleEnvironment)));
         }
         response.setListProduct(toProductDTOs(products, mediaByProduct, referenceMedia));
         response.setAvailableAmount(calculateAvailableAmount(products, orders));
@@ -289,6 +319,17 @@ public class SaleSpaceServiceImpl implements SaleSpaceService {
                 : products.get(0).getProductType());
         response.setTransferInfo(environmentTransferDomain.resolve(saleEnvironment));
         return response;
+    }
+
+    /**
+     * Shareable address of an environment: the short slug link when the row
+     * has one (everything minted since changeset 053), otherwise the legacy
+     * token URL so pre-backfill rows keep a working page.
+     */
+    private String shortPublicLink(SaleEnvironment env) {
+        return env.getSlug() != null && !env.getSlug().isBlank()
+                ? LinkBuilder.buildShortLink(env.getSlug())
+                : LinkBuilder.buildPublicLink(env.getPublicLink());
     }
 
     private int calculateAvailableAmount(List<Product> products, List<Order> orders) {

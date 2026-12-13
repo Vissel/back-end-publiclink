@@ -16,11 +16,13 @@ import java.util.List;
  * <pre>
  * kind, recordId, reference, envId, publicLink, productName,
  * buyerName, buyerUsername, createdAt, serviceDate, startTime, endTime,
- * itemTitle, coach, quantity, status, paid, attended, delivered, paymentMode, unit
+ * itemTitle, coach, quantity, status, paid, attended, delivered, paymentMode, unit, slug
  * </pre>
  *
  * The product name is resolved to the first product row of the environment's
  * request (MIN product_id), the same convention every other read path uses.
+ * The trailing slug is the short-link alias of the environment; the mapper
+ * prefers it over the raw token in the publicLink column.
  */
 public interface BookingReadRepository extends JpaRepository<Order, Long> {
 
@@ -49,19 +51,19 @@ public interface BookingReadRepository extends JpaRepository<Order, Long> {
 
         String YOGA_SELECT = "SELECT 'YOGA', CAST(b.booking_id AS CHAR), b.booking_code, se.env_id, se.public_link, p.product_name,"
                         + " b.buyer_name, b.buyer_username, b.created_at, b.booking_date, c.start_time, c.end_time,"
-                        + " c.title, c.coach, 1, b.status, b.paid, b.attended, 0, b.payment_mode, NULL"
+                        + " c.title, c.coach, 1, b.status, b.paid, b.attended, 0, b.payment_mode, NULL, se.slug"
                         + " FROM yoga_booking b JOIN yoga_class c ON c.class_id = b.class_id"
                         + " JOIN sale_environment se ON se.env_id = c.env_id";
 
         String BADMINTON_SELECT = "SELECT 'BADMINTON', CAST(b.booking_id AS CHAR), b.booking_code, se.env_id, se.public_link, p.product_name,"
                         + " b.buyer_name, b.buyer_username, b.created_at, b.booking_date, b.start_time, b.end_time,"
-                        + " c.court_name, NULL, 1, b.status, (b.status IN ('WAITING_CONFIRM','CONFIRMED')), 0, 0, NULL, NULL"
+                        + " c.court_name, NULL, 1, b.status, (b.status IN ('WAITING_CONFIRM','CONFIRMED')), 0, 0, NULL, NULL, se.slug"
                         + " FROM badminton_booking b JOIN badminton_court c ON c.court_id = b.court_id"
                         + " JOIN sale_environment se ON se.env_id = c.env_id";
 
         String ORDER_SELECT = "SELECT 'ORDER', CAST(o.order_id AS CHAR), CAST(o.order_id AS CHAR), se.env_id, se.public_link, p.product_name,"
                         + " o.buyer_name, o.buyer_username, o.ordered_at, NULL, NULL, NULL,"
-                        + " p.product_name, NULL, o.amount, 'ORDERED', o.get_money, 0, o.delivered, NULL, o.unit"
+                        + " p.product_name, NULL, o.amount, 'ORDERED', o.get_money, 0, o.delivered, NULL, o.unit, se.slug"
                         + " FROM `order` o JOIN sale_environment se ON se.env_id = o.env_id";
 
         // The yoga queries all alias the booking table as `b`; refer to real

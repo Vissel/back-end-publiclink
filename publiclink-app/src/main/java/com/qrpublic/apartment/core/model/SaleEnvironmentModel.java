@@ -34,6 +34,8 @@ public class SaleEnvironmentModel {
     private List<OrderModel> orders;
 
     private String publicLink;
+    /** Stable short-link alias (/s/<slug>); null on rows awaiting backfill. */
+    private String slug;
     private Date linkCreatedAt;
     private Date linkEndedAt;
 

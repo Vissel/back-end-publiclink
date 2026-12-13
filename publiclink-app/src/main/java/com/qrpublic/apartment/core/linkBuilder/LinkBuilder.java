@@ -11,6 +11,17 @@ public class LinkBuilder {
                 .toUriString();
     }
 
+    /**
+     * Buyer-facing short link. The gateway maps {@code /s/{slug}} to the
+     * resolver and the browser ends on the SPA page route {@code /p/{slug}},
+     * so the JWT stays server-side. Kept host-relative on purpose: callers
+     * prepend their own origin, exactly as they already do for
+     * {@link #buildPublicLink(String)}.
+     */
+    public static String buildShortLink(String slug) {
+        return UriComponentsBuilder.fromPath("/s").pathSegment(slug).build().toUriString();
+    }
+
     public static String buildAuthenticationLink(String requestUuid, String validToken) {
         return UriComponentsBuilder.fromPath("/link")
                 .queryParam("reqUuid", requestUuid)

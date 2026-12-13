@@ -105,7 +105,13 @@ public class SecurityConfig {
                                                                 // under /news/api/v1/posts/** and stay on the
                                                                 // authenticated catch-all.
                                                                 "/news/api/v1/public/**",
-                                                                "/publiclink/api/v1/publish/**")// temporary allow user
+                                                                "/publiclink/api/v1/publish/**",
+                                                                // Buyer-facing short links: /s/<slug> maps
+                                                                // to publiclink-app's read-only resolver,
+                                                                // which only answers a 302 to the page
+                                                                // route. Every mutation stays behind the
+                                                                // authenticated rules above/below.
+                                                                "/s/**")// temporary allow user
                                                                                                 // creation without auth
                                                                                                 // for
                                                                                                 // testing

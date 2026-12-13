@@ -50,6 +50,15 @@ public class GatewayRoutesConfig {
         @Bean
         public RouteLocator customRouteLocator(RouteLocatorBuilder builder) {
                 return builder.routes()
+                                // Short public links: the browser address is
+                                // /s/<slug> and the gateway owns the
+                                // outside-to-inside mapping. publiclink-app
+                                // serves its resolver under its own context
+                                // path, so the segment is prepended here; the
+                                // app answers the 302 to the SPA page route
+                                // /p/<slug>, which fetches the sale space by
+                                // slug so the JWT never enters the URL.
+                                .route("PublicLinkShort", r -> shortLinkRoute(r, "/s/**", publiclinkServiceUrl))
                                 .route("PublicLinkApplication", r -> routed(r, "/publiclink/**", publiclinkServiceUrl))
                                 .route("UserApplication", r -> routed(r, "/api/v1/user/**", userServiceUrl))
                                 // Zalo chat bridge. chat-app declares
@@ -81,6 +90,18 @@ public class GatewayRoutesConfig {
                                         .uri(target);
                 }
                 return spec.uri(target);
+        }
+
+        /**
+         * Same base-path handling as {@link #routed}, plus the mapping into
+         * publiclink-app's resolver context: /s/&lt;slug&gt; becomes
+         * /publiclink/s/&lt;slug&gt; downstream.
+         */
+        private Buildable<Route> shortLinkRoute(PredicateSpec predicate, String pattern, String target) {
+                BooleanSpec spec = predicate.path(pattern);
+                return spec.filters(f -> f.rewritePath(
+                                normalizedBasePath() + "/s/(?<slug>.*)", "/publiclink/s/${slug}"))
+                                .uri(target);
         }
 
         /**

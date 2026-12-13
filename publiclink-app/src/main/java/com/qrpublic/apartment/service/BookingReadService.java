@@ -287,7 +287,12 @@ public class BookingReadService {
         dto.setRecordId(str(row[1]));
         dto.setReference(str(row[2]));
         dto.setEnvId(str(row[3]));
-        dto.setPublicLink(str(row[4]));
+        // Prefer the stable short link; rows awaiting the slug backfill keep
+        // the bare token shape the frontend already understands.
+        String slug = row.length > 21 ? str(row[21]) : null;
+        dto.setPublicLink(slug != null && !slug.isBlank()
+                ? com.qrpublic.apartment.core.linkBuilder.LinkBuilder.buildShortLink(slug)
+                : str(row[4]));
         dto.setProductName(str(row[5]));
         dto.setBuyerName(str(row[6]));
         dto.setBuyerUsername(str(row[7]));

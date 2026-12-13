@@ -9,7 +9,14 @@ import java.util.List;
 
 @Data
 public class GetSaleSpaceResponse extends BaseResponse {
+    /** Shareable short link path (/s/<slug>); the token URL only as a fallback. */
     private String publicLink;
+    /**
+     * Minted JWT of this environment. The short-link page receives it in the
+     * body instead of the URL, because the order and booking writes still take
+     * the token; it grants no capability the link holder did not already have.
+     */
+    private String linkToken;
     private String envState;
     private String createdAt;
     private String endedAt;

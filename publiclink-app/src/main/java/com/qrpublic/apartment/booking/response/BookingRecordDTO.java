@@ -18,6 +18,11 @@ public class BookingRecordDTO {
     private String reference;
 
     private String envId;
+    /**
+     * In-app address of the environment: the short link path (/s/<slug>) once
+     * the row has a slug, otherwise the legacy bare token. The frontend maps
+     * both shapes onto the page route.
+     */
     private String publicLink;
     private String productName;
 

@@ -1,11 +1,15 @@
 package com.qrpublic.apartment.domain.environment;
 
 import com.qrpublic.apartment.constant.LinkConstant;
+import com.qrpublic.apartment.core.linkBuilder.LinkSlugService;
 import com.qrpublic.apartment.core.model.LinkModel;
 import com.qrpublic.apartment.core.model.PlanGateModel;
+import com.qrpublic.apartment.core.model.UserModel;
 import com.qrpublic.apartment.core.service.CorePaymentPlanService;
 import com.qrpublic.apartment.core.service.CoreSaleEnvironmentService;
 import com.qrpublic.apartment.core.service.CoreTimezoneService;
+import com.qrpublic.apartment.core.service.CoreUserService;
+import com.qrpublic.apartment.entity.Product;
 import com.qrpublic.apartment.entity.SaleEnvironment;
 import com.qrpublic.apartment.exception.ApplicationException;
 import com.qrpublic.apartment.requestmodel.SaleEnvDTO;
@@ -23,6 +27,7 @@ import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -76,6 +81,12 @@ public class EnvironmentTimeAdminDomain {
     @Autowired
     private LinkService linkService;
 
+    @Autowired
+    private LinkSlugService linkSlugService;
+
+    @Autowired
+    private CoreUserService coreUserService;
+
     // ------------------------------------------------------------------ actions
 
     /**
@@ -121,6 +132,12 @@ public class EnvironmentTimeAdminDomain {
         env.setWillStartedAt(start);
         env.setWillEndedAt(end);
         env.setPublicLink(link);
+        // The shared slug is minted once and survives every re-mint: an old
+        // /s/<slug> keeps working across activations, which is what makes it a
+        // stable address for clients and search engines.
+        if (!StringUtils.hasText(env.getSlug())) {
+            env.setSlug(linkSlugService.mintSlug(displayNameOf(env, owner), firstProductNameOf(env)));
+        }
         env.setPlanUserCode(planCode);
         saleEnvironmentRepository.saveAndFlush(env);
         // ended_at is mapped updatable = false: only this update can release the
@@ -290,6 +307,20 @@ public class EnvironmentTimeAdminDomain {
         LinkModel model = linkService.generateSecureUrlUntil(
                 requestUuid, Map.of(LinkConstant.PARAM_USERNAME, owner), end);
         return model.getToken();
+    }
+
+    /**
+     * Seller display name for the slug: the business user row when it has one,
+     * the username otherwise (legacy rows and service-account sellers).
+     */
+    private String displayNameOf(SaleEnvironment env, String username) {
+        UserModel user = username == null ? null : coreUserService.findByUsername(username);
+        return user != null && StringUtils.hasText(user.getName()) ? user.getName() : username;
+    }
+
+    private String firstProductNameOf(SaleEnvironment env) {
+        List<Product> products = env.getRequest() != null ? env.getRequest().getProducts() : null;
+        return products == null || products.isEmpty() ? null : products.get(0).getProductName();
     }
 
     private Timestamp now() {

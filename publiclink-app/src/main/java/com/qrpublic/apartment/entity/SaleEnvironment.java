@@ -27,6 +27,16 @@ public class SaleEnvironment {
     @Column(nullable = false)
     private String publicLink;
 
+    /**
+     * Stable, human-readable alias of the buyer-facing link
+     * ({@code /s/<slug>}): seller name + product words + a random suffix,
+     * minted once per environment and never changed when the token above is
+     * re-minted. Nullable on rows created before changeset 053 until
+     * SlugBackfillRunner has run.
+     */
+    @Column(length = 160)
+    private String slug;
+
     private boolean state;
 
     @Column(updatable = false, insertable = false)

@@ -20,6 +20,15 @@ public interface SaleSpaceService {
      */
     Result<GetSaleSpaceResponse> getSaleSpace(String token, Map<String, Object> headers, boolean referenceMedia);
 
+    /**
+     * Short-link read: the page holds only the slug, and the token it stands
+     * for is resolved server-side from {@code sale_environment}. A slug that
+     * matches no environment (or an environment with no token yet) is a
+     * validation failure, never a 500.
+     */
+    Result<GetSaleSpaceResponse> getSaleSpaceBySlug(String slug, Map<String, Object> headers,
+            boolean referenceMedia);
+
     String getDBTimezone();
 
     boolean updateProduct(UpdateProductRequest request);

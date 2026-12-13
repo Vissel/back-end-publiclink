@@ -84,6 +84,7 @@ public class CoreEnvironmentService {
         model.setPlannedEndedAt(Utils.formatTimeStamp(env.getWillEndedAt()));
         model.setPlannedStartedAt(Utils.formatTimeStamp(env.getWillStartedAt()));
         model.setPublicLink(env.getPublicLink());
+        model.setSlug(env.getSlug());
         model.setEnvState(env.isState()
                 ? com.qrpublic.apartment.core.model.EnvStateEnum.ACTIVE
                 : com.qrpublic.apartment.core.model.EnvStateEnum.INACTIVE);
